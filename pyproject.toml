@@ -1,0 +1,15 @@
+[project]
+name = "quickbasket-copilot"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "langchain",
+    "langchain-google-genai",
+    "langgraph",
+    "python-dotenv",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
