@@ -1,17 +1,23 @@
 # Plan: Store tools and privacy
 
-- Spec: specs/01-store-tools/spec.md
+- Spec: `specs/01-store-tools/spec.md`
 
 > A plan says HOW. Do not add new rules here. If a rule is missing, add it to the spec first.
 
 ## 1. Approach
+
 Keep personal-data pattern masking in `mask_pii(text)` and order, product, refund, and ticket behavior in `Store` in `copilot/store.py`.
+
 Normalize order IDs before lookups, load the supplied order and product JSON as read-only inputs, and return only the contracted fields.
+
 Use `store_today()` when `Store` receives no `today`; check refunds with plain Python before recording an issue.
+
 Keep tickets, refunds, and their ID sequences on each `Store` instance, never in shared global state or persistent storage.
+
 Write one pytest test per acceptance criterion before implementation; all tests use supplied fictional data and no model or network.
 
 ## 2. Files
+
 | File | New or changed | What it does |
 |---|---|---|
 | `copilot/safety.py` | New | Defines the exact contract `mask_pii(text)` for R5 masking. |
@@ -21,9 +27,11 @@ Write one pytest test per acceptance criterion before implementation; all tests 
 | `data/orders.json`, `data/products.json` | Read only; no change | Supplied order, item quantity/price, and product name/category/price/stock records. |
 
 ## 3. Data
+
 Read order and product records from the supplied JSON without modifying either file. Order item records supply SKU, quantity, and unit price; product records supply SKU, name, category, price, and stock status. Match item SKUs to product records to produce the contracted order item details.
 
 Actual input example:
+
 ```json
 {"order_id":"QB-1001","items":[{"sku":"F-102","qty":2,"price":260}]}
 ```
@@ -33,6 +41,7 @@ The matching supplied product record is `F-102`, `Fresh milk (1 litre)`, categor
 Ticket records use `ticket_id`, `summary`, `category`, `priority`, and `order_id`. Refund records use `refund_id`, `order_id`, `sku`, `reason`, and `amount`, as specified by the public list methods.
 
 ## 4. Functions
+
 | Function | Input | Output | Rules |
 |---|---|---|---|
 | `mask_pii(text)` | Text | Text with phone, CNIC, email, and card data replaced by their R5 labels; unrelated text is preserved. | R5 |
@@ -51,9 +60,11 @@ Data flow: `get_order` and refund methods normalize the order ID before looking 
 `check_refund` validates delivery status, SKU membership, normalized reason, category/reason matrix, delivery-date limit, and prior refund state in plain Python, then calculates the item-line amount without delivery fees. `issue_refund` repeats these checks and mutates the Store's refund list or ID sequence only on success. `create_ticket` validates summary length, category, priority, and any supplied order ID before storing a ticket. All mutable ticket/refund state and counters belong to the individual Store instance.
 
 ## 5. Screens
+
 None. Feature 1 is plain Python store and privacy behavior and adds no user interface.
 
 ## 6. Test plan
+
 Each row below is a separate test for exactly one acceptance criterion. All tests are in `tests/test_store.py`, use supplied data (and only the explicitly synthetic R5 strings), and make no AI/model or network calls.
 
 | Test name | Checks criterion | Test file | Expected outcome |
@@ -96,6 +107,7 @@ Each row below is a separate test for exactly one acceptance criterion. All test
 | `test_R18b_stores_do_not_share_tickets_or_refunds` | R18-b | `tests/test_store.py` | Ticket/refund activity in one Store leaves another Store empty. |
 
 ## 7. Risks
+
 - PII matching could mask unrelated order IDs, prices, or ordinary words; R5-a verifies both labels and exact preservation of unrelated text.
 - Refund category or date mistakes could authorize an invalid refund; the matrix and day 0/1/2/6/7/8 tests exercise these boundaries.
 - Failed or repeated issue attempts could mutate records or skip IDs; R13-a, R14-a, and R14-b assert refund records, IDs, and item state.

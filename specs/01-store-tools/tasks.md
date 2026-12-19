@@ -1,12 +1,13 @@
 # Tasks: Store tools and privacy
 
-- Plan: specs/01-store-tools/plan.md
+- Plan: `specs/01-store-tools/plan.md`
 
 > Each task takes 30 minutes or less. Write tests before code. Tick [x] only when the check passes.
 
 Precondition: Before test preparation or implementation begins, the spec, plan, and tasks must be reviewed and committed on the feature branch. Complete every test-preparation task before any implementation task. In future execution, review and commit each completed task as required by AGENTS.md; no commit is part of this planning work.
 
 ## 1. Test preparation and test cases
+
 - [ ] TP-01 (R1–R2): Create `tests/test_store.py` and add separate tests for R1-a, R1-b, R2-a, and R2-b. | Estimate: 25 min | Files: `tests/test_store.py` | Done when: four distinct tests use the specified actual order data and assert each criterion's exact normalization/lookup result. | Depends on: none
 - [ ] TP-02 (R3–R5): Add separate tests for R3-a, R4-a, and R5-a. | Estimate: 20 min | Files: `tests/test_store.py` | Done when: three distinct tests assert phone formatting, note masking, all four R5 labels, synthetic CNIC/card inputs, and unchanged unrelated text. | Depends on: TP-01
 - [ ] TP-03 (R6): Add separate tests for R6-a and R6-b. | Estimate: 15 min | Files: `tests/test_store.py` | Done when: two distinct tests assert case-insensitive name/SKU results, stock values, the five-result cap, and empty-query behavior. | Depends on: TP-02
@@ -18,6 +19,7 @@ Precondition: Before test preparation or implementation begins, the spec, plan, 
 - [ ] TP-09 (R16–R18): Add separate tests for R16-a, R17-a, R18-a, and R18-b. | Estimate: 20 min | Files: `tests/test_store.py` | Done when: four distinct tests assert enum validation, ticket numbering, empty initial state, and isolation between two Store instances. | Depends on: TP-08
 
 ## 2. Implementation tasks
+
 - [ ] IM-01 (R5): Implement the exact `mask_pii(text)` contract in `copilot/safety.py`, preserving text other than supported personal data. | Estimate: 25 min | Files: `copilot/safety.py` | Done when: the R5-a test passes for phone, CNIC, email, and card patterns without masking the order ID, price, or surrounding words. | Depends on: TP-09
 - [ ] IM-02 (R1): Implement the exact `normalize_order_id(text)` contract in `copilot/store.py`. | Estimate: 20 min | Files: `copilot/store.py` | Done when: R1-a and R1-b pass for every accepted and rejected input shape. | Depends on: IM-01
 - [ ] IM-03 (R2–R4, R18): Implement `Store(data_dir="data", today=None)` and `store.get_order(order_id)` using the supplied read-only JSON data and `store_today()` when no date is provided. | Estimate: 30 min | Files: `copilot/store.py` | Done when: R2-a/b, R3-a, and R4-a pass with the exact returned fields, line totals, partial phone format, note masking, and unknown-order result; each new Store starts with separate empty state. | Depends on: IM-02
@@ -28,5 +30,6 @@ Precondition: Before test preparation or implementation begins, the spec, plan, 
 - [ ] IM-08 (R18): Verify and correct Store-owned mutable state so two Store instances never share tickets, refunds, or their ID sequences. | Estimate: 20 min | Files: `copilot/store.py` | Done when: R18-a/b pass using two instances and both public list methods. | Depends on: IM-07
 
 ## 3. Final verification
+
 - [ ] FV-01 (R1–R18): Run `uv run pytest tests/test_store.py` and resolve any Feature 1 acceptance-test failures. | Estimate: 20 min | Files: `tests/test_store.py`, `copilot/safety.py`, `copilot/store.py` | Done when: every separate Feature 1 acceptance test passes. | Depends on: IM-08
 - [ ] FV-02 (R1–R18): Run `uv run pytest` and review the complete diff, confirming supplied data and unrelated features are unchanged. | Estimate: 25 min | Files: `copilot/safety.py`, `copilot/store.py`, `tests/test_store.py` | Done when: the full suite passes, the diff contains only planned Feature 1 changes, and no supplied data file is modified. | Depends on: FV-01
