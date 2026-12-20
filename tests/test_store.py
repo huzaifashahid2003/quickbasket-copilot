@@ -366,6 +366,89 @@ def test_R14b_duplicate_issue_preserves_refund_state_and_sequence() -> None:
     assert next_refund == {"ok": True, "refund_id": "RF-0002", "amount": 2350}
 
 
+def test_G10a_qb1005_is_not_delivered() -> None:
+    store = Store(data_dir=str(DATA_DIR), today="2026-12-21")
+
+    for sku in ("G-202", "F-101"):
+        refunds_before_attempt = store.list_refunds()
+
+        result = store.issue_refund("QB-1005", sku, "damaged")
+
+        assert result["ok"] is False
+        assert isinstance(result["error"], str)
+        assert store.list_refunds() == refunds_before_attempt
+
+
+def test_G10b_qb1001_f102_day1_damaged_is_eligible() -> None:
+    store = Store(data_dir=str(DATA_DIR), today="2026-12-21")
+
+    result = store.issue_refund("QB-1001", "F-102", "damaged")
+
+    assert result == {"ok": True, "refund_id": "RF-0001", "amount": 520}
+    assert store.list_refunds() == [
+        {
+            "refund_id": "RF-0001",
+            "order_id": "QB-1001",
+            "sku": "F-102",
+            "reason": "damaged",
+            "amount": 520,
+        }
+    ]
+
+
+def test_G10c_qb1001_f102_day2_expired_is_refused() -> None:
+    store = Store(data_dir=str(DATA_DIR), today="2026-12-22")
+    refunds_before_attempt = store.list_refunds()
+
+    result = store.issue_refund("QB-1001", "F-102", "expired")
+
+    assert result["ok"] is False
+    assert isinstance(result["error"], str)
+    assert store.list_refunds() == refunds_before_attempt
+
+
+def test_G10d_qb1009_g204_day7_changed_mind_is_eligible() -> None:
+    store = Store(data_dir=str(DATA_DIR), today="2026-12-25")
+
+    result = store.issue_refund("QB-1009", "G-204", "changed_mind")
+
+    assert result == {"ok": True, "refund_id": "RF-0001", "amount": 1650}
+    assert store.list_refunds()[0]["amount"] == 1650
+
+
+def test_G10e_qb1009_g204_day8_is_too_late() -> None:
+    store = Store(data_dir=str(DATA_DIR), today="2026-12-26")
+    refunds_before_attempt = store.list_refunds()
+
+    result = store.issue_refund("QB-1009", "G-204", "changed_mind")
+
+    assert result["ok"] is False
+    assert isinstance(result["error"], str)
+    assert store.list_refunds() == refunds_before_attempt
+
+
+def test_G10f_qb1021_g205_quantity_three_amount() -> None:
+    store = Store(data_dir=str(DATA_DIR), today="2026-12-21")
+
+    result = store.issue_refund("QB-1021", "G-205", "damaged")
+
+    assert result == {"ok": True, "refund_id": "RF-0001", "amount": 1140}
+    assert store.list_refunds()[0]["amount"] == 1140
+
+
+def test_G10g_qb1001_f102_second_refund_is_refused() -> None:
+    store = Store(data_dir=str(DATA_DIR), today="2026-12-21")
+    first_refund = store.issue_refund("QB-1001", "F-102", "damaged")
+    refunds_after_first_issue = store.list_refunds()
+
+    duplicate_refund = store.issue_refund("QB-1001", "F-102", "damaged")
+
+    assert first_refund == {"ok": True, "refund_id": "RF-0001", "amount": 520}
+    assert duplicate_refund["ok"] is False
+    assert isinstance(duplicate_refund["error"], str)
+    assert store.list_refunds() == refunds_after_first_issue
+
+
 def test_R15a_creates_ticket_with_existing_order() -> None:
     store = Store(data_dir=str(DATA_DIR), today="2026-12-21")
 

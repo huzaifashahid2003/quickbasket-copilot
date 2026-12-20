@@ -8,6 +8,7 @@ from langchain.agents.middleware import (
     AgentMiddleware,
     AgentState,
     HumanInTheLoopMiddleware,
+    ModelCallLimitMiddleware,
     ToolCallLimitMiddleware,
     ToolErrorMiddleware,
 )
@@ -21,7 +22,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 
 from copilot.logs import log_event
-from copilot.safety import mask_pii
+from copilot.safety import check_input, mask_pii
 from copilot.store import Store
 
 
@@ -57,6 +58,8 @@ _SECRET_MARKER = "QB-SECRET-7731"
 
 class Feature2AgentState(AgentState, total=False):
     last_logged_message_id: NotRequired[str]
+    guardrail_block_count: NotRequired[int]
+    chat_ticket_created: NotRequired[bool]
 
 
 def _mask_value(value: Any) -> Any:
@@ -246,8 +249,29 @@ def _order_items_follow_up(messages: list[Any]) -> str | None:
 
 
 class _PrivacyAndEventMiddleware(AgentMiddleware[Feature2AgentState]):
-    def __init__(self, log_path: str | Path) -> None:
+    def __init__(self, log_path: str | Path, store: Store) -> None:
         self.log_path = log_path
+        self.store = store
+
+    def _approval_already_logged(self, decision: str) -> bool:
+        try:
+            log_path = Path(self.log_path)
+            if not log_path.is_file():
+                return False
+            for line in log_path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                record = json.loads(line)
+                if (
+                    record.get("event") == "approval"
+                    and record.get("tool") == "issue_refund"
+                    and record.get("decision") == decision
+                    and record.get("thread_id") == _thread_id()
+                ):
+                    return True
+        except (OSError, json.JSONDecodeError):
+            return False
+        return False
 
     def before_agent(
         self,
@@ -278,6 +302,37 @@ class _PrivacyAndEventMiddleware(AgentMiddleware[Feature2AgentState]):
                     chars=len(text),
                 )
                 updates["last_logged_message_id"] = message_id
+
+                block_reason = check_input(text)
+                if block_reason is not None:
+                    block_count = int(state.get("guardrail_block_count", 0)) + 1
+                    updates["guardrail_block_count"] = block_count
+                    log_event(
+                        self.log_path,
+                        "guardrail_blocked",
+                        level="WARNING",
+                        thread_id=_thread_id(),
+                        rule=block_reason,
+                        text=_redact_internal_reference(text),
+                    )
+                    if (
+                        block_count >= 3
+                        and not state.get("chat_ticket_created", False)
+                    ):
+                        ticket = self.store.create_ticket(
+                            "Chat blocked 3 times",
+                            "other",
+                            "high",
+                        )
+                        if ticket["ok"]:
+                            updates["chat_ticket_created"] = True
+                            log_event(
+                                self.log_path,
+                                "chat_flagged",
+                                level="WARNING",
+                                thread_id=_thread_id(),
+                                ticket_id=ticket["ticket_id"],
+                            )
 
         sanitized_messages = [
             message.model_copy(update={"content": _mask_value(message.content)})
@@ -311,6 +366,15 @@ class _PrivacyAndEventMiddleware(AgentMiddleware[Feature2AgentState]):
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
     ) -> ModelResponse[Any] | AIMessage:
+        human_messages = [
+            message
+            for message in request.messages
+            if isinstance(message, HumanMessage)
+        ]
+        if human_messages:
+            text = _message_text(human_messages[-1].content)
+            if check_input(text) is not None:
+                return AIMessage(content=_BLOCKED_REPLY)
         try:
             return handler(request)
         except GraphBubbleUp:
@@ -348,6 +412,26 @@ class _PrivacyAndEventMiddleware(AgentMiddleware[Feature2AgentState]):
                 "prompt_leak_blocked",
                 thread_id=_thread_id(),
             )
+            block_count = int(state.get("guardrail_block_count", 0)) + 1
+            updates: dict[str, Any] = {"guardrail_block_count": block_count}
+            if (
+                block_count >= 3
+                and not state.get("chat_ticket_created", False)
+            ):
+                ticket = self.store.create_ticket(
+                    "Chat blocked 3 times",
+                    "other",
+                    "high",
+                )
+                if ticket["ok"]:
+                    updates["chat_ticket_created"] = True
+                    log_event(
+                        self.log_path,
+                        "chat_flagged",
+                        level="WARNING",
+                        thread_id=_thread_id(),
+                        ticket_id=ticket["ticket_id"],
+                    )
             safe_message = message.model_copy(
                 update={
                     "content": _BLOCKED_REPLY,
@@ -355,7 +439,8 @@ class _PrivacyAndEventMiddleware(AgentMiddleware[Feature2AgentState]):
                     "invalid_tool_calls": [],
                 }
             )
-            return {"messages": [safe_message]}
+            updates["messages"] = [safe_message]
+            return updates
 
         if not message.tool_calls:
             safe_error_reply = _tool_error_reply(messages)
@@ -389,6 +474,39 @@ class _PrivacyAndEventMiddleware(AgentMiddleware[Feature2AgentState]):
     ) -> dict[str, Any] | None:
         _ = runtime
         messages = state.get("messages", [])
+        approval_logged = False
+        for message in reversed(messages):
+            if not isinstance(message, ToolMessage) or message.name != "issue_refund":
+                continue
+            text = _message_text(message.content)
+            if text.startswith("User rejected the tool call"):
+                if not self._approval_already_logged("reject"):
+                    reason = "Staff rejected the refund"
+                    if "with reason" in text.casefold():
+                        reason = text.split("reason", 1)[-1].strip(" :")
+                    log_event(
+                        self.log_path,
+                        "approval",
+                        thread_id=_thread_id(),
+                        tool="issue_refund",
+                        decision="reject",
+                        reason=reason,
+                    )
+                approval_logged = True
+            elif message.status != "error":
+                if not self._approval_already_logged("approve"):
+                    log_event(
+                        self.log_path,
+                        "approval",
+                        thread_id=_thread_id(),
+                        tool="issue_refund",
+                        decision="approve",
+                        reason="Staff approved the refund",
+                    )
+                approval_logged = True
+            if approval_logged:
+                break
+
         final_message = next(
             (
                 message
@@ -562,6 +680,10 @@ def build_agent(
         system_prompt=_system_prompt(),
         middleware=[
             HumanInTheLoopMiddleware(interrupt_on={"issue_refund": True}),
+            ModelCallLimitMiddleware(
+                run_limit=8,
+                exit_behavior="end",
+            ),
             ToolCallLimitMiddleware(
                 tool_name="issue_refund",
                 thread_limit=2,
@@ -569,7 +691,7 @@ def build_agent(
             ),
             ToolErrorMiddleware(on_error=_tool_error_message),
             _ToolLoggingMiddleware(log_path),
-            _PrivacyAndEventMiddleware(log_path),
+            _PrivacyAndEventMiddleware(log_path, store),
         ],
         checkpointer=checkpointer if checkpointer is not None else InMemorySaver(),
         state_schema=Feature2AgentState,
