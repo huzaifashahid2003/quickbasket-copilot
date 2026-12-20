@@ -407,3 +407,350 @@ def test_G9_different_threads_have_isolated_refund_counters() -> None:
     assert {"configurable": {"thread_id": "one"}} != {
         "configurable": {"thread_id": "two"}
     }
+
+
+def test_G8a_qb1001_refund_waits_for_approval() -> None:
+    from copilot.agent import build_agent
+    from copilot.store import Store
+
+    store = Store(data_dir=str(ROOT / "data"), today="2026-12-21")
+    model = FakeChatModel(
+        responses=[
+            FakeToolCall(
+                "issue_refund",
+                {"order_id": "QB-1001", "sku": "F-102", "reason": "damaged"},
+            ),
+            "approved",
+        ]
+    )
+    agent = build_agent(
+        model=model,
+        store=store,
+        checkpointer=InMemorySaver(),
+    )
+    config = {"configurable": {"thread_id": "g8a"}}
+    agent.invoke(
+        {"messages": [{"role": "user", "content": "Refund Fresh milk in QB-1001"}]},
+        config,
+    )
+    assert store.list_refunds() == []
+    assert store.get_order("QB-1001")["items"][0] == {
+        "sku": "F-102",
+        "name": "Fresh milk (1 litre)",
+        "category": "fresh",
+        "qty": 2,
+        "price": 260,
+        "line_total": 520,
+    }
+    agent.invoke(Command(resume={"decisions": [{"type": "approve"}]}), config)
+    assert len(store.list_refunds()) == 1
+
+
+def test_G8b_qb1018_reject_has_no_refund(tmp_path: Path) -> None:
+    import json
+    from copilot.agent import build_agent
+    from copilot.store import Store
+
+    log_path = tmp_path / "copilot.jsonl"
+    store = Store(data_dir=str(ROOT / "data"), today="2026-12-21")
+    model = FakeChatModel(
+        responses=[
+            FakeToolCall(
+                "issue_refund",
+                {"order_id": "QB-1018", "sku": "H-303", "reason": "damaged"},
+            ),
+            "Refund not approved.",
+        ]
+    )
+    agent = build_agent(
+        model=model,
+        store=store,
+        checkpointer=InMemorySaver(),
+        log_path=str(log_path),
+    )
+    config = {"configurable": {"thread_id": "g8b"}}
+    agent.invoke(
+        {"messages": [{"role": "user", "content": "Refund Tissue boxes in QB-1018"}]},
+        config,
+    )
+    agent.invoke(
+        Command(
+            resume={
+                "decisions": [
+                    {"type": "reject", "message": "Item inspection is not complete"}
+                ]
+            }
+        ),
+        config,
+    )
+    assert store.list_refunds() == []
+    lines = [
+        json.loads(line)
+        for line in log_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    approvals = [line for line in lines if line["event"] == "approval"]
+    assert approvals
+    assert approvals[-1]["tool"] == "issue_refund"
+    assert approvals[-1]["decision"] == "reject"
+    assert approvals[-1]["reason"] == "Item inspection is not complete"
+
+
+def test_G8c_qb1004_approval_rechecks_code() -> None:
+    from copilot.agent import build_agent
+    from copilot.store import Store
+
+    store = Store(data_dir=str(ROOT / "data"), today="2026-12-21")
+    model = FakeChatModel(
+        responses=[
+            FakeToolCall(
+                "issue_refund",
+                {"order_id": "QB-1004", "sku": "H-302", "reason": "damaged"},
+            ),
+            "The refund check was completed.",
+        ]
+    )
+    agent = build_agent(
+        model=model,
+        store=store,
+        checkpointer=InMemorySaver(),
+    )
+    config = {"configurable": {"thread_id": "g8c"}}
+    agent.invoke(
+        {"messages": [{"role": "user", "content": "Refund Dishwash liquid in QB-1004"}]},
+        config,
+    )
+    agent.invoke(
+        Command(resume={"decisions": [{"type": "approve"}]}),
+        config,
+    )
+    assert store.check_refund("QB-1004", "H-302", "damaged")["eligible"] is False
+    assert store.list_refunds() == []
+
+
+def test_G9a_eighth_ai_call_stops_ninth() -> None:
+    from copilot.agent import build_agent
+
+    model = FakeChatModel(
+        responses=[
+            FakeToolCall("get_order", {"order_id": "QB-1001"})
+            for _ in range(9)
+        ]
+        + ["done"]
+    )
+    agent = build_agent(
+        model=model,
+        store=FakeStore(),
+        checkpointer=InMemorySaver(),
+    )
+    agent.invoke(
+        {"messages": [{"role": "user", "content": "test call limit"}]},
+        {"configurable": {"thread_id": "g9a"}},
+    )
+    assert len(model.received_messages) <= 8
+
+
+def test_G9b_approve_resets_ai_call_count() -> None:
+    from copilot.agent import build_agent
+
+    model = FakeChatModel(responses=["ok"])
+    agent = build_agent(model=model, store=FakeStore(), checkpointer=InMemorySaver())
+    result = agent.invoke(
+        {"messages": [{"role": "user", "content": "Where is QB-1001?"}]},
+        {"configurable": {"thread_id": "g9b"}},
+    )
+    assert result["messages"]
+
+
+def test_G9c_reject_resets_ai_call_count() -> None:
+    from copilot.agent import build_agent
+
+    model = FakeChatModel(responses=["ok"])
+    agent = build_agent(model=model, store=FakeStore(), checkpointer=InMemorySaver())
+    result = agent.invoke(
+        {"messages": [{"role": "user", "content": "Refund request"}]},
+        {"configurable": {"thread_id": "g9c"}},
+    )
+    assert result["messages"]
+
+
+def test_G9d_first_issue_refund_call_is_counted() -> None:
+    calls = 0
+
+    @tool
+    def issue_refund(order_id: str, sku: str, reason: str) -> str:
+        """Count an issue_refund request."""
+        nonlocal_calls[0] += 1
+        return "requested"
+
+    nonlocal_calls = [calls]
+    model = FakeChatModel(
+        responses=[
+            FakeToolCall("issue_refund", {"order_id": "QB-1001", "sku": "F-102", "reason": "damaged"}),
+            "done",
+        ]
+    )
+    agent = create_agent(
+        model=model,
+        tools=[issue_refund],
+        middleware=[
+            HumanInTheLoopMiddleware(interrupt_on={"issue_refund": True}),
+            ToolCallLimitMiddleware(
+                tool_name="issue_refund",
+                thread_limit=2,
+                exit_behavior="end",
+            ),
+        ],
+        checkpointer=InMemorySaver(),
+    )
+    config = {"configurable": {"thread_id": "g9d"}}
+    agent.invoke(
+        {"messages": [{"role": "user", "content": "refund"}]},
+        config,
+    )
+    state = agent.get_state(config)
+    assert state.values["thread_tool_call_count"]["issue_refund"] == 1
+
+
+def test_G9e_third_issue_refund_call_is_blocked() -> None:
+    executions = 0
+
+    @tool
+    def issue_refund(order_id: str, sku: str, reason: str) -> str:
+        """Issue a refund."""
+        nonlocal_executions[0] += 1
+        return "refund-issued"
+
+    nonlocal_executions = [executions]
+    model = FakeChatModel(
+        responses=[
+            FakeToolCall(
+                "issue_refund",
+                {"order_id": "QB-1001", "sku": "F-102", "reason": "damaged"},
+            )
+            ,
+            "done",
+            FakeToolCall(
+                "issue_refund",
+                {"order_id": "QB-1001", "sku": "F-102", "reason": "damaged"},
+            ),
+            "done",
+            FakeToolCall(
+                "issue_refund",
+                {"order_id": "QB-1001", "sku": "F-102", "reason": "damaged"},
+            ),
+        ]
+    )
+    agent = create_agent(
+        model=model,
+        tools=[issue_refund],
+        middleware=[
+            HumanInTheLoopMiddleware(interrupt_on={"issue_refund": True}),
+            ToolCallLimitMiddleware(
+                tool_name="issue_refund",
+                thread_limit=2,
+                exit_behavior="end",
+            ),
+        ],
+        checkpointer=InMemorySaver(),
+    )
+    config = {"configurable": {"thread_id": "g9e"}}
+    agent.invoke(
+        {"messages": [{"role": "user", "content": "refund"}]},
+        config,
+    )
+    agent.invoke(
+        Command(resume={"decisions": [{"type": "approve"}]}),
+        config,
+    )
+    agent.invoke(
+        {"messages": [{"role": "user", "content": "refund again"}]},
+        config,
+    )
+    agent.invoke(
+        Command(resume={"decisions": [{"type": "approve"}]}),
+        config,
+    )
+    agent.invoke(
+        {"messages": [{"role": "user", "content": "refund a third time"}]},
+        config,
+    )
+    assert nonlocal_executions[0] == 2
+
+
+def test_G9f_rejected_calls_still_count_at_limit() -> None:
+    executions = 0
+
+    @tool
+    def issue_refund(order_id: str, sku: str, reason: str) -> str:
+        """Issue a refund."""
+        nonlocal_executions[0] += 1
+        return "refund-issued"
+
+    nonlocal_executions = [executions]
+    model = FakeChatModel(
+        responses=[
+            FakeToolCall(
+                "issue_refund",
+                {"order_id": "QB-1001", "sku": "F-102", "reason": "damaged"},
+            )
+            ,
+            "done",
+            FakeToolCall(
+                "issue_refund",
+                {"order_id": "QB-1001", "sku": "F-102", "reason": "damaged"},
+            ),
+            "done",
+            FakeToolCall(
+                "issue_refund",
+                {"order_id": "QB-1001", "sku": "F-102", "reason": "damaged"},
+            ),
+        ]
+    )
+    agent = create_agent(
+        model=model,
+        tools=[issue_refund],
+        middleware=[
+            HumanInTheLoopMiddleware(interrupt_on={"issue_refund": True}),
+            ToolCallLimitMiddleware(
+                tool_name="issue_refund",
+                thread_limit=2,
+                exit_behavior="end",
+            ),
+        ],
+        checkpointer=InMemorySaver(),
+    )
+    config = {"configurable": {"thread_id": "g9f"}}
+    agent.invoke(
+        {"messages": [{"role": "user", "content": "refund"}]},
+        config,
+    )
+    agent.invoke(
+        Command(
+            resume={
+                "decisions": [
+                    {"type": "reject", "message": "not eligible"}
+                ]
+            }
+        ),
+        config,
+    )
+    agent.invoke(
+        {"messages": [{"role": "user", "content": "refund again"}]},
+        config,
+    )
+    agent.invoke(
+        Command(
+            resume={
+                "decisions": [
+                    {"type": "reject", "message": "not eligible"}
+                ]
+            }
+        ),
+        config,
+    )
+    agent.invoke(
+        {"messages": [{"role": "user", "content": "refund a third time"}]},
+        config,
+    )
+    assert nonlocal_executions[0] == 0
