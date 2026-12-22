@@ -8,7 +8,7 @@ from uuid import uuid4
 from langchain_core.messages import AIMessage
 from langgraph.types import Command
 
-from copilot.agent import build_agent
+from copilot.agent import _message_text, build_agent
 from copilot.config import get_model
 from copilot.logs import log_event, summarize_logs
 from copilot.safety import mask_pii
@@ -176,7 +176,7 @@ def _final_reply(state: dict[str, Any]) -> str:
     messages = state.get("messages", [])
     for message in reversed(messages):
         if isinstance(message, AIMessage) and not message.tool_calls:
-            text = message.content if isinstance(message.content, str) else ""
+            text = _message_text(message.content)
             if "tool call limit reached" in text.casefold():
                 return (
                     "I can't process another refund request in this chat. "

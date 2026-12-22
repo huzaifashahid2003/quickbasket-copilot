@@ -32,9 +32,10 @@ def get_model() -> BaseChatModel:
         max_bucket_size=1,
     )
     return init_chat_model(
-        model_name,
-        rate_limiter=rate_limiter,
-        retries=3,
+    model_name,
+    model_provider="google_genai",
+    rate_limiter=rate_limiter,
+    retries=3,
     )
 
 
