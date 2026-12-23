@@ -1,3 +1,4 @@
+import math
 import os
 import re
 import sys
@@ -87,6 +88,23 @@ def get_vector_client() -> object:
 
     pinecone = Pinecone(api_key=api_key)
     return pinecone.Index(host=index_host)
+
+
+def _pinecone_namespace() -> str:
+    _load_environment()
+    return os.getenv("PINECONE_NAMESPACE", "").strip() or "quickbasket_help"
+
+
+def _min_score() -> float:
+    _load_environment()
+    value = os.getenv("MIN_SCORE", "0.6").strip()
+    try:
+        score = float(value)
+    except ValueError as error:
+        raise ValueError("MIN_SCORE must be a valid number.") from error
+    if not math.isfinite(score):
+        raise ValueError("MIN_SCORE must be a finite number.")
+    return score
 
 
 def _run_rag_check() -> None:
