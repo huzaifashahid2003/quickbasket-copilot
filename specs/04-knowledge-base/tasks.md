@@ -1,9 +1,42 @@
-# Tasks: (feature name)
+# Tasks: Help Center Knowledge Base
 
-- Plan: specs/(folder)/plan.md
+- Plan: specs/04-knowledge-base/plan.md
 
 > Each task takes 30 minutes or less. Write tests before code. Tick [x] only when the check passes.
 
-- [ ] 1 (R_): ... | Files: ... | Done when: ...
-- [ ] 2 (R_): ... | Files: ... | Done when: ...
-- [ ] Last: run `uv run pytest`, set the spec status to Done | Done when: all tests are green
+## 1. Contract prerequisite
+- [ ] 1 (K5, K8): Get approval for the exact `build_index(...)` failure contract and reconcile the Qdrant wording in Phase 2 section 4 with the approved Pinecone client before implementation. | Files: `specs/04-knowledge-base/spec.md`, `TECH-REQUIREMENTS-PHASE-2.md` | Estimate: 20 minutes | Done when: the success shape stays `{"pages": int, "chunks": int}`, the failure shape is explicit, and the approved Pinecone backend/namespace contract replaces the stale Qdrant contract.
+
+## 2. Tests first
+- [ ] 2 (K1-a): Write `test_K1a_loads_all_help_pages_and_sections`. | Files: `tests/test_knowledge.py` | Estimate: 15 minutes | Done when: it checks all supplied Markdown pages, titles, and section headings.
+- [ ] 3 (K1-b): Write `test_K1b_only_indexes_help_page_content`. | Files: `tests/test_knowledge.py` | Estimate: 15 minutes | Done when: it proves indexed input comes only from `data/help/`, including the real delivery-fee page.
+- [ ] 4 (K2-a): Write `test_K2a_799_character_section_stays_unsplit`. | Files: `tests/test_knowledge.py` | Estimate: 15 minutes | Done when: a 799-character section is one unchanged chunk with source metadata.
+- [ ] 5 (K2-b): Write `test_K2b_800_character_section_stays_unsplit`. | Files: `tests/test_knowledge.py` | Estimate: 15 minutes | Done when: an 800-character section is one unchanged chunk with source metadata.
+- [ ] 6 (K2-c): Write `test_K2c_801_character_section_splits_with_exact_overlap`. | Files: `tests/test_knowledge.py` | Estimate: 20 minutes | Done when: chunks are chars 1–800 and 701–801, with exactly 100 shared chars and metadata on both.
+- [ ] 7 (K3-a): Write `test_K3a_index_and_query_use_configured_embeddings`. | Files: `tests/test_knowledge.py` | Estimate: 20 minutes | Done when: the same configured embedding model/dimension is used for stored chunks and search queries using fake embeddings.
+- [ ] 8 (K4-a): Write `test_K4a_index_and_search_use_configured_namespace`. | Files: `tests/test_knowledge.py` | Estimate: 20 minutes | Done when: fake Pinecone records show indexing and querying use `PINECONE_NAMESPACE` and `PINECONE_INDEX_HOST`.
+- [ ] 9 (K4-b): Write `test_K4b_empty_namespace_uses_quickbasket_help`. | Files: `tests/test_knowledge.py` | Estimate: 15 minutes | Done when: unset and empty namespace configuration use `quickbasket_help` for both operations.
+- [ ] 10 (K5-a): Write `test_K5a_rebuild_twice_keeps_counts_and_unique_vectors`. | Files: `tests/test_knowledge.py` | Estimate: 20 minutes | Done when: two successful rebuilds report identical page/chunk counts and leave one vector per chunk in the dedicated namespace.
+- [ ] 11 (K5-b): Write `test_K5b_failed_rebuild_reports_error_and_retry_clears_namespace`. | Files: `tests/test_knowledge.py` | Estimate: 20 minutes | Done when: after the approved failure contract is applied, a failed clear/embed/upsert is not reported as success or complete counts, may leave partial `quickbasket_help` contents, and retry clears that namespace before rebuilding while other namespaces remain unchanged.
+- [ ] 12 (K6-a): Write `test_K6a_delivery_question_returns_delivery_fee_first`. | Files: `tests/test_knowledge.py` | Estimate: 20 minutes | Done when: “How much is delivery?” returns `03-delivery-times-and-fees.md`, “Delivery times and fees › Delivery fee,” and score first, with at most three ordered results.
+- [ ] 13 (K6-b): Write `test_K6b_roman_urdu_fresh_food_query_returns_fresh_food_source`. | Files: `tests/test_knowledge.py` | Estimate: 20 minutes | Done when: “doodh kharab tha, wapas kar sakte hain?” returns the relevant `09-fresh-food-quality.md` passage with source and score.
+- [ ] 14 (K7-a): Write `test_K7a_below_min_score_is_normal_not_found`. | Files: `tests/test_knowledge.py` | Estimate: 15 minutes | Done when: a cosine score below configured `MIN_SCORE` returns `found=False`, empty results, and `error=None`.
+- [ ] 15 (K7-b): Write `test_K7b_equal_or_above_min_score_is_eligible`. | Files: `tests/test_knowledge.py` | Estimate: 20 minutes | Done when: parameterized score-equal and score-above cases are eligible against configured `MIN_SCORE`.
+- [ ] 16 (K7-c): Write `test_K7c_lahore_shop_query_is_not_found_without_relevant_content`. | Files: `tests/test_knowledge.py` | Estimate: 15 minutes | Done when: with no relevant chunk meeting `MIN_SCORE`, the query returns normal not-found and no invented shop content.
+- [ ] 17 (K8-a): Write `test_K8a_missing_pinecone_configuration_returns_error_without_mutation`. | Files: `tests/test_knowledge.py` | Estimate: 15 minutes | Done when: missing key/host returns a clear error and the fake index records no delete, upsert, or rebuild operation.
+- [ ] 18 (K8-b): Write `test_K8b_pinecone_search_failure_returns_error_without_mutation`. | Files: `tests/test_knowledge.py` | Estimate: 15 minutes | Done when: a fake Pinecone query failure returns an error and records no vector mutation.
+- [ ] 19 (K8-c): Write `test_K8c_embedding_search_failure_returns_error_without_mutation`. | Files: `tests/test_knowledge.py` | Estimate: 15 minutes | Done when: a fake embedding failure returns an error and records no Pinecone vector mutation.
+- [ ] 20 (K8-d): Write `test_K8d_not_found_and_infrastructure_error_are_distinct`. | Files: `tests/test_knowledge.py` | Estimate: 15 minutes | Done when: normal no-match has `error=None` while simulated service failures have a nonempty error.
+- [ ] 21 (K8-e): Write `test_K8e_rebuild_failure_returns_error_without_success_counts`. | Files: `tests/test_knowledge.py` | Estimate: 15 minutes | Done when: a rebuild failure follows the approved failure contract and never exposes partial counts as successful output.
+
+## 3. Implementation after tests
+- [ ] 22 (K1): Implement `load_help_pages(folder="data/help")`. | Files: `copilot/knowledge.py` | Estimate: 20 minutes | Done when: K1-a and K1-b pass and every loaded document comes from the supplied Help Center folder.
+- [ ] 23 (K2): Implement `split_pages(pages, max_chars=800)`. | Files: `copilot/knowledge.py` | Estimate: 25 minutes | Done when: K2-a, K2-b, and K2-c pass with 100-character overlap and complete source metadata.
+- [ ] 24 (K3): Wire chunk/query embedding through the passed `embeddings` object. | Files: `copilot/knowledge.py`, `copilot/config.py` | Estimate: 25 minutes | Done when: K3-a passes without creating a model outside `copilot/config.py`.
+- [ ] 25 (K4): Wire `get_vector_client()` and both knowledge operations to the configured Pinecone index and namespace. | Files: `copilot/config.py`, `copilot/knowledge.py`, `.env.example` | Estimate: 25 minutes | Done when: K4-a and K4-b pass; no Qdrant or local-folder fallback remains in this feature contract.
+- [ ] 26 (K5): Implement `build_index(client, embeddings, collection="quickbasket_help", folder="data/help")` with the approved failure contract and clear-and-rebuild behavior. | Files: `copilot/knowledge.py` | Estimate: 30 minutes | Done when: K5-a and K5-b pass; only `quickbasket_help` is cleared, and success/counts are emitted only after full completion.
+- [ ] 27 (K6): Implement `HelpSearch(client, embeddings, collection="quickbasket_help", min_score=0.6)` and `HelpSearch.search(query)`. | Files: `copilot/knowledge.py` | Estimate: 30 minutes | Done when: K6-a and K6-b pass and result keys/order match section 4 exactly.
+- [ ] 28 (K7): Apply configured `MIN_SCORE` to cosine scores. | Files: `copilot/knowledge.py`, `copilot/config.py` | Estimate: 20 minutes | Done when: K7-a, K7-b, and K7-c pass without hardcoding a cutoff in application logic.
+- [ ] 29 (K8): Add clear, non-mutating search failure handling and rebuild error reporting. | Files: `copilot/knowledge.py` | Estimate: 25 minutes | Done when: K8-a through K8-e pass; normal not-found remains `error=None` and failed searches do not mutate vectors.
+- [ ] 30 (K4, K5): Add the `rebuild-index` CLI entry point. | Files: `copilot/cli.py` | Estimate: 25 minutes | Done when: the command invokes the exact `build_index(...)` contract and only prints success/counts for a complete successful rebuild.
+- [ ] 31 (K1–K8): Run Feature 04 tests, then the full suite and review the Feature 04 diff. | Files: `tests/test_knowledge.py`, Feature 04 implementation files | Estimate: 25 minutes | Done when: all 20 acceptance tests and existing tests pass without network/API keys, only intended files changed, and no runtime data or secrets are added.
