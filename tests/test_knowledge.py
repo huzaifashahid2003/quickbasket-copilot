@@ -259,13 +259,20 @@ def test_K5b_failed_rebuild_reports_error_and_retry_clears_namespace() -> None:
 
     failed = knowledge.build_index(index, embeddings, collection="quickbasket_help", folder=str(HELP_DIR))
 
-    assert _failure_message(failed)
-    assert not (isinstance(failed, dict) and "pages" in failed and "chunks" in failed)
+    assert isinstance(failed, dict)
+    assert set(failed) == {"ok", "error"}
+    assert failed["ok"] is False
+    assert isinstance(failed["error"], str)
+    assert failed["error"]
     assert index.namespaces["quickbasket_help"] != {"old": {"id": "old"}}
     assert index.namespaces["other"] == {"keep": {"id": "keep"}}
     index.upsert_error = None
     retried = knowledge.build_index(index, embeddings, collection="quickbasket_help", folder=str(HELP_DIR))
-    assert retried["chunks"] == len(index.namespaces["quickbasket_help"])
+    assert retried == {
+        "ok": True,
+        "pages": len(list(HELP_DIR.glob("*.md"))),
+        "chunks": len(index.namespaces["quickbasket_help"]),
+    }
     assert index.deleted_namespaces == ["quickbasket_help", "quickbasket_help"]
 
 
@@ -412,6 +419,9 @@ def test_K8e_rebuild_failure_returns_error_without_success_counts() -> None:
 
     result = knowledge.build_index(index, RecordingEmbeddings(), collection="quickbasket_help", folder=str(HELP_DIR))
 
-    assert _failure_message(result)
-    assert not (isinstance(result, dict) and "pages" in result and "chunks" in result)
+    assert isinstance(result, dict)
+    assert set(result) == {"ok", "error"}
+    assert result["ok"] is False
+    assert isinstance(result["error"], str)
+    assert result["error"]
     assert index.deleted_namespaces == ["quickbasket_help"]
