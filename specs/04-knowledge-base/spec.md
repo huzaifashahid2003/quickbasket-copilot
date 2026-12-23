@@ -64,8 +64,9 @@ Customers need reliable answers based only on QuickBasket's supplied Help Center
 ## 7. Questions and client answers
 | Question | Client's answer |
 |---|---|
-| Which vector service replaces the Qdrant references in the Phase 2 brief and technical requirements? | Pinecone is approved. `PINECONE_INDEX_HOST` identifies the index; `PINECONE_NAMESPACE` identifies the Help Center namespace and defaults to `quickbasket_help`. The configured index metric was verified as cosine. The Phase 2 technical requirements still name Qdrant packages, settings, client contracts, and test helpers; those requirements remain to be reconciled before implementation. |
-| What error return shape should a failed rebuild use? | Unresolved in the Phase 2 technical requirements. K5 requires a clear failure result and forbids reporting partial indexing as success; the exact `build_index` failure return/exception contract must be reconciled before implementation. |
+| Which vector service and namespace does Feature 04 use? | Pinecone only. `PINECONE_INDEX_HOST` identifies the existing index; `PINECONE_NAMESPACE` identifies the Help Center namespace and defaults to `quickbasket_help`. There is no local fallback or second vector database. The configured index metric is cosine. |
+| What does `build_index(...)` return on success and failure? | Success: `{"ok": True, "pages": int, "chunks": int}` after the full rebuild. Failure: `{"ok": False, "error": str}` with no page or chunk counts. |
 
 ## 8. Change log
+- v2 (2026-12-23): Reconciled the Pinecone-only contract and approved rebuild result shapes.
 - v1 (2026-12-23): Feature 04 specification drafted with K1–K8 and approved Pinecone namespace behavior.

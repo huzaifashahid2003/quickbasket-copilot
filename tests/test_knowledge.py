@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import re
 from pathlib import Path
 from typing import Any
 
@@ -112,12 +113,21 @@ def test_K1a_loads_all_help_pages_and_sections() -> None:
 
     pages = knowledge.load_help_pages(folder=str(HELP_DIR))
 
-    assert len(pages) == len(list(HELP_DIR.glob("*.md")))
-    delivery = next(page for page in pages if page.metadata["file"] == "03-delivery-times-and-fees.md")
-    assert delivery.metadata["title"] == "Delivery times and fees"
-    assert "Delivery fee" in delivery.page_content
-    assert "Delivery hours" in delivery.page_content
-    assert "Same day and next day" in delivery.page_content
+    source_files = sorted(HELP_DIR.glob("*.md"))
+    pages_by_file = {page.metadata["file"]: page for page in pages}
+
+    assert len(pages) == len(source_files)
+    assert set(pages_by_file) == {source.name for source in source_files}
+    for source in source_files:
+        markdown = source.read_text(encoding="utf-8")
+        expected_title = re.search(r"^#\s+(.+?)\s*$", markdown, re.MULTILINE)
+        expected_sections = re.findall(r"^##\s+(.+?)\s*$", markdown, re.MULTILINE)
+        page = pages_by_file[source.name]
+
+        assert expected_title is not None
+        assert page.metadata["title"] == expected_title.group(1)
+        assert expected_sections
+        assert all(f"## {heading}" in page.page_content for heading in expected_sections)
 
 
 def test_K1b_only_indexes_help_page_content() -> None:

@@ -25,7 +25,7 @@ Our staff love the support copilot. Now we want **customers to chat with it dire
 - **K1:** The help pages in `data/help/` are the only source for help answers. Each page is a Markdown file with a title and sections.
 - **K2:** Pages are split into chunks at their headings. Long sections are split again into chunks of at most 800 characters, with a small overlap. Every chunk remembers its page file, page title and section heading.
 - **K3:** Every chunk is turned into an embedding with the embedding model named in the settings. Searches use the **same** model.
-- **K4:** The chunks and their embeddings are stored in a Qdrant collection named in the settings. With a Qdrant Cloud address in the settings, the cloud is used; without one, a local folder.
+- **K4:** The chunks, embeddings, and source metadata are stored in the Pinecone index identified by `PINECONE_INDEX_HOST`, in the dedicated namespace configured by `PINECONE_NAMESPACE` (default `quickbasket_help`). There is no local vector-store fallback.
 - **K5:** A rebuild command deletes the collection, creates it again and stores every chunk. It prints the number of pages and chunks. Running it twice gives the same numbers (no duplicates).
 - **K6:** Searching the help center gives the 3 best chunks, best first, each with its text, its source (like `Refund policy › Fresh items`) and its score.
 - **K7:** When even the best chunk scores below the cutoff in the settings, the search says **"not found"** instead of giving weak results.

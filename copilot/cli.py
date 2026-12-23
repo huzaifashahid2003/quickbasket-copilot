@@ -8,6 +8,7 @@ from uuid import uuid4
 from langchain_core.messages import AIMessage
 from langgraph.types import Command
 
+from copilot import config, knowledge
 from copilot.agent import _message_text, build_agent
 from copilot.config import get_model
 from copilot.logs import log_event, summarize_logs
@@ -64,6 +65,32 @@ def print_last_logs(
     for line in recent_lines:
         if line.strip():
             print(_format_log_line(line.rstrip("\n")))
+
+
+def rebuild_help_index() -> None:
+    """Rebuild the configured Help Center namespace and report its outcome."""
+    try:
+        config._load_environment()
+        namespace = config._pinecone_namespace()
+        embeddings = config.get_embeddings()
+        client = config.get_vector_client()
+        result = knowledge.build_index(
+            client,
+            embeddings,
+            collection=namespace,
+        )
+    except Exception as error:
+        message = config._safe_error_message(error)
+        print(f"Help index rebuild failed: {message}")
+        raise SystemExit(1) from error
+
+    if result.get("ok") is not True:
+        print(f"Help index rebuild failed: {result.get('error', 'Unknown error.')}")
+        raise SystemExit(1)
+    print(
+        f"Help index rebuilt: {result['pages']} pages, "
+        f"{result['chunks']} chunks."
+    )
 
 
 def _tool_progress(
@@ -256,12 +283,15 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="copilot")
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("chat")
+    subparsers.add_parser("rebuild-index")
     logs_parser = subparsers.add_parser("logs")
     logs_parser.add_argument("--last", type=int, nargs="?", const=20)
     arguments = parser.parse_args(argv)
 
     if arguments.command == "chat":
         chat()
+    elif arguments.command == "rebuild-index":
+        rebuild_help_index()
     elif arguments.command == "logs":
         if arguments.last is None:
             print_log_summary()
