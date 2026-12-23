@@ -35,13 +35,14 @@ An AI support copilot that answers customers, looks up real order data, follows 
 ### Refunds
 - **R7:** Only **delivered** orders can get a refund.
 - **R8:** The item (SKU) must be in that order. SKUs are not case-sensitive.
-- **R9:** Reasons: `damaged`, `wrong_item`, `missing`, `expired`, `not_working`, `changed_mind`. Any capital letters, and spaces or dashes instead of `_`, are fine ("Wrong item"). Any other reason is refused.
+- **R9:** Reasons: `damaged`, `wrong_item`, `missing`, `expired`, `spoiled`, `not_working`, `changed_mind`. Any capital letters, and spaces or dashes instead of `_`, are fine (for example, "Wrong item"). Any other reason is refused.
 - **R10:** Which reasons fit which category:
 
   | Reason | fresh | grocery | household | electronics |
   |---|---|---|---|---|
   | damaged, wrong_item, missing | yes | yes | yes | yes |
   | expired | yes | yes | no | no |
+  | spoiled | yes | no | no | no |
   | not_working | no | no | no | yes |
   | changed_mind | no | yes | yes | no |
 
