@@ -1,10 +1,14 @@
 import os
+import re
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 from langchain_core.rate_limiters import InMemoryRateLimiter
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from pinecone import Pinecone
 
 
 def _load_environment() -> None:
@@ -47,7 +51,80 @@ def store_today() -> str:
     return today
 
 
+def get_embeddings() -> GoogleGenerativeAIEmbeddings:
+    _load_environment()
+    api_key = os.getenv("GOOGLE_API_KEY", "").strip()
+    model_name = os.getenv("EMBEDDING_MODEL", "").strip()
+    dimension_text = os.getenv("EMBEDDING_DIM", "").strip()
+    if not api_key:
+        raise ValueError("GOOGLE_API_KEY is missing from the environment or .env file.")
+    if not model_name:
+        raise ValueError("EMBEDDING_MODEL is missing from the environment or .env file.")
+    if not dimension_text:
+        raise ValueError("EMBEDDING_DIM is missing from the environment or .env file.")
+    try:
+        dimension = int(dimension_text)
+    except ValueError as error:
+        raise ValueError("EMBEDDING_DIM must be a positive integer.") from error
+    if dimension <= 0:
+        raise ValueError("EMBEDDING_DIM must be a positive integer.")
+
+    return GoogleGenerativeAIEmbeddings(
+        model=model_name,
+        google_api_key=api_key,
+        output_dimensionality=dimension,
+    )
+
+
+def get_vector_client() -> object:
+    _load_environment()
+    api_key = os.getenv("PINECONE_API_KEY", "").strip()
+    index_host = os.getenv("PINECONE_INDEX_HOST", "").strip()
+    if not api_key:
+        raise ValueError("PINECONE_API_KEY is missing from the environment or .env file.")
+    if not index_host:
+        raise ValueError("PINECONE_INDEX_HOST is missing from the environment or .env file.")
+
+    pinecone = Pinecone(api_key=api_key)
+    return pinecone.Index(host=index_host)
+
+
+def _run_rag_check() -> None:
+    embeddings = get_embeddings()
+    vector = embeddings.embed_query("QuickBasket Pinecone setup check")
+    print(f"Embedding dimension: {len(vector)}")
+
+    index = get_vector_client()
+    index.describe_index_stats()
+    print("Pinecone: OK")
+
+
+def _safe_error_message(error: Exception) -> str:
+    message = str(error)
+    for name in ("GOOGLE_API_KEY", "PINECONE_API_KEY"):
+        secret = os.getenv(name, "").strip()
+        if secret:
+            message = message.replace(secret, "[REDACTED]")
+    message = re.sub(
+        r"(?i)(authorization\s*[:=]\s*bearer\s+)\S+",
+        r"\1[REDACTED]",
+        message,
+    )
+    return message or "No additional error details were provided."
+
+
 def main() -> None:
+    if sys.argv[1:] == ["rag"]:
+        try:
+            _run_rag_check()
+        except Exception as error:
+            print(
+                f"RAG check failed ({type(error).__name__}): "
+                f"{_safe_error_message(error)}"
+            )
+            raise SystemExit(1)
+        return
+
     model = get_model()
     response = model.invoke("Reply with a short greeting.")
     print(response.content)

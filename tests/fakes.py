@@ -6,6 +6,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.tools import BaseTool
+from langchain_core.embeddings import DeterministicFakeEmbedding
 from pydantic import BaseModel, Field
 
 
@@ -13,6 +14,10 @@ from pydantic import BaseModel, Field
 class FakeToolCall:
     name: str
     args: dict[str, Any]
+
+
+def fake_embeddings() -> DeterministicFakeEmbedding:
+    return DeterministicFakeEmbedding(size=64)
 
 
 class FakeChatModel(BaseChatModel):
