@@ -75,7 +75,7 @@ class Store:
             "customer_name": order["customer_name"],
             "phone": f"{phone_digits[:4]}-*****{phone_digits[-2:]}",
             "area": order["area"],
-            "note": mask_pii(order["note"]),
+            "note": mask_pii(order.get("note", "")),
             "status": order["status"],
             "placed_on": order["placed_on"],
             "delivered_on": order["delivered_on"],

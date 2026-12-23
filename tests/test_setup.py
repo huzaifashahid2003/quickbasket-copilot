@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -120,3 +121,151 @@ def test_setup_get_model_requires_model_name(
 
     with pytest.raises(ValueError, match="MODEL is missing"):
         config.get_model()
+
+
+def test_setup_no_argument_main_preserves_phase1_greeting(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class GreetingModel:
+        def invoke(self, text: str) -> HumanMessage:
+            assert text == "Reply with a short greeting."
+            return HumanMessage(content="Hello from QuickBasket")
+
+    called: list[bool] = []
+
+    def get_model() -> GreetingModel:
+        called.append(True)
+        return GreetingModel()
+
+    monkeypatch.setattr(config, "get_model", get_model)
+    monkeypatch.setattr(sys, "argv", ["copilot.config"])
+
+    config.main()
+
+    assert called == [True]
+    assert capsys.readouterr().out == "Hello from QuickBasket\n"
+
+
+def test_setup_rag_command_runs_checks_without_greeting(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class StubEmbeddings:
+        def embed_query(self, text: str) -> list[float]:
+            return [0.0] * 64
+
+    class StubIndex:
+        def describe_index_stats(self) -> dict[str, int]:
+            return {"total_vector_count": 0}
+
+    greeting_calls: list[bool] = []
+    rag_calls: list[str] = []
+
+    monkeypatch.setattr(config, "get_model", lambda: greeting_calls.append(True))
+    monkeypatch.setattr(
+        config,
+        "get_embeddings",
+        lambda: (rag_calls.append("embeddings") or StubEmbeddings()),
+    )
+    monkeypatch.setattr(
+        config,
+        "get_vector_client",
+        lambda: (rag_calls.append("index") or StubIndex()),
+    )
+    monkeypatch.setattr(sys, "argv", ["copilot.config", "rag"])
+
+    config.main()
+
+    assert rag_calls == ["embeddings", "index"]
+    assert greeting_calls == []
+    output = capsys.readouterr().out
+    assert "Embedding dimension: 64" in output
+    assert "Pinecone: OK" in output
+
+
+def test_setup_pinecone_configuration_and_errors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    class StubIndex:
+        def describe_index_stats(self) -> dict[str, int]:
+            return {"total_vector_count": 0}
+
+    class StubPinecone:
+        def __init__(self, api_key: str) -> None:
+            self.api_key = api_key
+            self.index_args: dict[str, str] = {}
+
+        def Index(self, host: str) -> StubIndex:
+            self.index_args["host"] = host
+            return StubIndex()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PINECONE_API_KEY", "setup-test-value")
+    monkeypatch.setenv("PINECONE_INDEX_HOST", "https://setup.invalid")
+    monkeypatch.setattr(config, "Pinecone", StubPinecone)
+
+    index = config.get_vector_client()
+
+    assert isinstance(index, StubIndex)
+
+    monkeypatch.delenv("PINECONE_API_KEY", raising=False)
+    with pytest.raises(ValueError, match="PINECONE_API_KEY is missing"):
+        config.get_vector_client()
+
+
+def test_setup_rag_error_displays_type_and_redacts_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    secret = "pinecone-test-secret"
+    monkeypatch.setenv("PINECONE_API_KEY", secret)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["copilot.config", "rag"],
+    )
+    monkeypatch.setattr(
+        config,
+        "_run_rag_check",
+        lambda: (_ for _ in ()).throw(RuntimeError(f"Pinecone rejected {secret}")),
+    )
+
+    with pytest.raises(SystemExit) as exit_info:
+        config.main()
+
+    output = capsys.readouterr().out
+    assert exit_info.value.code == 1
+    assert "RAG check failed (RuntimeError): Pinecone rejected [REDACTED]" in output
+    assert secret not in output
+
+
+def test_setup_rag_empty_pinecone_host_fails_without_sdk_or_local_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class StubEmbeddings:
+        def embed_query(self, text: str) -> list[float]:
+            return [0.0] * 768
+
+    sdk_initializations: list[bool] = []
+
+    def make_pinecone(*, api_key: str) -> object:
+        sdk_initializations.append(True)
+        raise AssertionError("Pinecone SDK must not initialize without an index host")
+
+    monkeypatch.setattr(config, "get_embeddings", lambda: StubEmbeddings())
+    monkeypatch.setattr(config, "Pinecone", make_pinecone)
+    monkeypatch.setenv("PINECONE_API_KEY", "test-only-key")
+    monkeypatch.setenv("PINECONE_INDEX_HOST", "")
+    monkeypatch.setattr(sys, "argv", ["copilot.config", "rag"])
+
+    with pytest.raises(SystemExit) as exit_info:
+        config.main()
+
+    output = capsys.readouterr().out
+    assert exit_info.value.code == 1
+    assert "Embedding dimension: 768" in output
+    assert (
+        "RAG check failed (ValueError): PINECONE_INDEX_HOST is missing "
+        "from the environment or .env file."
+    ) in output
+    assert sdk_initializations == []
