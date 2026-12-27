@@ -271,8 +271,16 @@ def _build_tools(
         order_id: str | None = None,
         runtime: ToolRuntime[CustomerContext] = None,  # type: ignore[assignment]
     ) -> str:
-        """Create a support ticket for the authenticated customer."""
+        """Create a support ticket for the authenticated customer.
+
+        Use reason not_found, asked_for_human, safety, or legal.
+        """
         customer_id = runtime.context.customer_id
+        selected_reason = (
+            reason
+            if reason in {"not_found", "asked_for_human", "safety", "legal"}
+            else "not_found"
+        )
         selected_summary = summary
         selected_category = "other"
         selected_priority: str | None = None
@@ -286,7 +294,7 @@ def _build_tools(
             selected_category = triage.category
             selected_order_id = triage.order_id or order_id
             priority_order = {"low": 0, "normal": 1, "high": 2, "urgent": 3}
-            default_priority = REASONS.get(reason, "normal")
+            default_priority = REASONS.get(selected_reason, "normal")
             selected_priority = max(
                 (default_priority, triage.priority), key=priority_order.__getitem__
             )
@@ -295,7 +303,7 @@ def _build_tools(
             pass
         ticket = desk.create(
             customer_id,
-            reason,
+            selected_reason,
             mask_pii(selected_summary),
             category=selected_category,
             priority=selected_priority,
@@ -304,11 +312,11 @@ def _build_tools(
         )
         if ticket.get("ok"):
             log_event(
-            log_path,
+                log_path,
                 "ticket_created",
                 customer_id=customer_id,
                 ticket_id=ticket["ticket_id"],
-                reason=reason,
+                reason=selected_reason,
                 priority=ticket.get("priority", selected_priority or "normal"),
             )
         return _json_text(ticket)
@@ -382,7 +390,18 @@ def build_customer_agent(
 
 
 def _message_text(message: BaseMessage) -> str:
-    return message.content if isinstance(message.content, str) else str(message.content)
+    return _content_text(message.content)
+
+
+def _content_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(_content_text(item) for item in content)
+    if isinstance(content, dict):
+        text = content.get("text")
+        return text if isinstance(text, str) else ""
+    return ""
 
 
 def _decode_tool_value(content: Any) -> Any:
