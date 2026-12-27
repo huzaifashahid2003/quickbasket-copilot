@@ -1,0 +1,254 @@
+"use strict";
+
+const API = {
+  login: "/api/login",
+  logout: "/api/logout",
+  chat: "/api/chat",
+  tickets: "/api/tickets",
+};
+
+let sessionToken = null;
+let identity = null;
+let currentChatId = null;
+let pending = false;
+let viewEpoch = 0;
+let requestSeq = 0;
+
+function byId(id) {
+  return document.getElementById(id);
+}
+
+function loginView() {
+  return byId("login-view");
+}
+
+function appView() {
+  return byId("app-view");
+}
+
+function chatView() {
+  return byId("chat-view");
+}
+
+function ticketsView() {
+  return byId("tickets-view");
+}
+
+function setNotice(element, message) {
+  if (!element) {
+    return;
+  }
+  element.textContent = message || "";
+  element.hidden = !message;
+}
+
+function createChatId() {
+  if (window.crypto && typeof window.crypto.randomUUID === "function") {
+    return window.crypto.randomUUID();
+  }
+  return (
+    "chat-" +
+    Date.now().toString(36) +
+    "-" +
+    Math.random().toString(36).slice(2)
+  );
+}
+
+function authHeaders() {
+  return sessionToken
+    ? { Authorization: "Bearer " + sessionToken }
+    : {};
+}
+
+async function readJson(response) {
+  try {
+    return await response.json();
+  } catch (_error) {
+    return {};
+  }
+}
+
+function safeResponseMessage(data, fallback) {
+  if (data && typeof data.detail === "string" && data.detail.trim()) {
+    return data.detail;
+  }
+  return fallback;
+}
+
+function clearConversation() {
+  const conversation = byId("conversation");
+  conversation.textContent = "";
+  const empty = document.createElement("p");
+  empty.id = "conversation-empty";
+  empty.className = "muted empty-note";
+  empty.textContent = "Ask about a QuickBasket order or Help Center question.";
+  conversation.appendChild(empty);
+}
+
+function clearTickets() {
+  byId("tickets-list").textContent = "";
+  setNotice(byId("tickets-message"), "");
+}
+
+function clearSession(message) {
+  viewEpoch += 1;
+  requestSeq += 1;
+  pending = false;
+  sessionToken = null;
+  identity = null;
+  currentChatId = null;
+
+  clearConversation();
+  clearTickets();
+  byId("message-input").value = "";
+  byId("last4").value = "";
+  setNotice(byId("chat-error"), "");
+  setNotice(byId("typing-note"), "");
+  setSendingState(false);
+
+  byId("identity-name").textContent = "";
+  byId("identity-id").textContent = "";
+  chatView().hidden = false;
+  ticketsView().hidden = true;
+  appView().hidden = true;
+  loginView().hidden = false;
+  byId("login-button").disabled = false;
+  setNotice(byId("login-error"), message);
+  byId("customer-id").focus();
+}
+
+function showAuthenticatedView() {
+  byId("identity-name").textContent = identity ? identity.name : "";
+  byId("identity-id").textContent = identity ? identity.customer_id : "";
+  loginView().hidden = true;
+  appView().hidden = false;
+  chatView().hidden = false;
+  ticketsView().hidden = true;
+  byId("login-error").textContent = "";
+  byId("login-error").hidden = true;
+  byId("login-button").disabled = false;
+  byId("message-input").focus();
+}
+
+function setSendingState(isPending) {
+  pending = isPending;
+  byId("send-button").disabled = isPending;
+  byId("talk-button").disabled = isPending;
+  const typing = byId("typing-note");
+  typing.hidden = !isPending;
+}
+
+async function login(event) {
+  event.preventDefault();
+  const customerId = byId("customer-id").value.trim();
+  const last4 = byId("last4").value.trim();
+  byId("last4").value = "";
+  setNotice(byId("login-error"), "");
+  byId("login-button").disabled = true;
+
+  try {
+    const response = await fetch(API.login, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ customer_id: customerId, last4: last4 }),
+    });
+    const data = await readJson(response);
+    if (response.ok && data.token && data.customer_id) {
+      sessionToken = String(data.token);
+      identity = {
+        customer_id: String(data.customer_id),
+        name: String(data.name || ""),
+      };
+      viewEpoch += 1;
+      requestSeq += 1;
+      pending = false;
+      currentChatId = createChatId();
+      clearConversation();
+      clearTickets();
+      setNotice(byId("chat-error"), "");
+      setSendingState(false);
+      showAuthenticatedView();
+      return;
+    }
+
+    let message = "Could not log in. Please try again.";
+    if (response.status === 401) {
+      message = safeResponseMessage(data, "Wrong customer ID or digits.");
+    } else if (response.status === 429) {
+      message = safeResponseMessage(
+        data,
+        "Too many login attempts. Try again later."
+      );
+    }
+    setNotice(byId("login-error"), message);
+  } catch (_error) {
+    setNotice(
+      byId("login-error"),
+      "Could not reach QuickBasket. Please try again."
+    );
+  } finally {
+    byId("login-button").disabled = false;
+  }
+}
+
+async function logout() {
+  const tokenAtStart = sessionToken;
+  viewEpoch += 1;
+  requestSeq += 1;
+  pending = false;
+  if (!tokenAtStart) {
+    clearSession("");
+    return;
+  }
+
+  setSendingState(false);
+  byId("logout-button").disabled = true;
+  try {
+    await fetch(API.logout, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + tokenAtStart },
+    });
+  } catch (_error) {
+    // Local session data is cleared even if the network request fails.
+  } finally {
+    byId("logout-button").disabled = false;
+    clearSession("");
+  }
+}
+
+function handleUnauthorized() {
+  clearSession("Your session has ended. Please log in again.");
+}
+
+async function apiFetch(path, options) {
+  const settings = options || {};
+  const headers = new Headers(settings.headers || {});
+  if (sessionToken) {
+    headers.set("Authorization", "Bearer " + sessionToken);
+  }
+  if (settings.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const response = await fetch(path, {
+    ...settings,
+    headers: headers,
+  });
+  if (response.status === 401) {
+    handleUnauthorized();
+  }
+  return response;
+}
+
+document.addEventListener("DOMContentLoaded", function () {
+  byId("login-form").addEventListener("submit", login);
+  byId("logout-button").addEventListener("click", logout);
+  byId("my-tickets-button").addEventListener("click", function () {
+    chatView().hidden = true;
+    ticketsView().hidden = false;
+  });
+  byId("back-to-chat-button").addEventListener("click", function () {
+    ticketsView().hidden = true;
+    chatView().hidden = false;
+  });
+  clearSession("");
+});

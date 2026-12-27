@@ -12,6 +12,8 @@ from typing import Any
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from copilot import config
@@ -360,5 +362,13 @@ def create_app(
     ) -> dict[str, str]:
         _ = customer_id
         return {"status": "ok"}
+
+    web_dir = Path(__file__).resolve().parents[1] / "web"
+    if web_dir.is_dir():
+        app.mount("/web", StaticFiles(directory=web_dir), name="web")
+
+        @app.get("/", include_in_schema=False)
+        def frontend_page() -> FileResponse:
+            return FileResponse(web_dir / "index.html")
 
     return app
