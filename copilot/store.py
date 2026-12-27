@@ -1,5 +1,6 @@
 import json
 import re
+import sqlite3
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,12 @@ def normalize_order_id(text: str) -> str | None:
 
 
 class Store:
-    def __init__(self, data_dir: str = "data", today: str | None = None) -> None:
+    def __init__(
+        self,
+        data_dir: str = "data",
+        today: str | None = None,
+        db_path: str | None = None,
+    ) -> None:
         data_path = Path(data_dir)
         with (data_path / "orders.json").open(encoding="utf-8") as orders_file:
             self._orders: list[dict[str, Any]] = json.load(orders_file)
@@ -38,11 +44,65 @@ class Store:
             product["sku"].upper(): product for product in self._products
         }
         self._today = date.fromisoformat(today if today is not None else store_today())
+        self._db_path = db_path
         self._tickets: list[dict[str, Any]] = []
         self._refunds: list[dict[str, Any]] = []
         self._refunded_items: set[tuple[str, str]] = set()
         self._next_refund_id = 1
         self._next_ticket_id = 1
+        if db_path is not None:
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+            with sqlite3.connect(db_path) as db:
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS store_refunds ("
+                    "refund_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, "
+                    "sku TEXT NOT NULL, reason TEXT NOT NULL, amount INTEGER NOT NULL, "
+                    "UNIQUE(order_id, sku))"
+                )
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS store_tickets ("
+                    "ticket_id TEXT PRIMARY KEY, summary TEXT NOT NULL, "
+                    "category TEXT NOT NULL, priority TEXT NOT NULL, order_id TEXT)"
+                )
+                refund_rows = db.execute(
+                    "SELECT refund_id, order_id, sku, reason, amount "
+                    "FROM store_refunds ORDER BY refund_id"
+                ).fetchall()
+                ticket_rows = db.execute(
+                    "SELECT ticket_id, summary, category, priority, order_id "
+                    "FROM store_tickets ORDER BY ticket_id"
+                ).fetchall()
+            self._refunds = [
+                {
+                    "refund_id": row[0],
+                    "order_id": row[1],
+                    "sku": row[2],
+                    "reason": row[3],
+                    "amount": row[4],
+                }
+                for row in refund_rows
+            ]
+            self._refunded_items = {
+                (refund["order_id"], refund["sku"]) for refund in self._refunds
+            }
+            self._tickets = [
+                {
+                    "ticket_id": row[0],
+                    "summary": row[1],
+                    "category": row[2],
+                    "priority": row[3],
+                    "order_id": row[4],
+                }
+                for row in ticket_rows
+            ]
+            self._next_refund_id = max(
+                (int(refund["refund_id"].split("-")[-1]) for refund in self._refunds),
+                default=0,
+            ) + 1
+            self._next_ticket_id = max(
+                (int(ticket["ticket_id"].split("-")[-1]) for ticket in self._tickets),
+                default=0,
+            ) + 1
 
     def get_order(self, order_id: str) -> dict[str, Any] | None:
         normalized_order_id = normalize_order_id(order_id)
@@ -143,7 +203,7 @@ class Store:
 
         normalized_reason = reason.casefold().replace(" ", "_").replace("-", "_")
         allowed_reasons = {
-            "fresh": {"damaged", "wrong_item", "missing", "expired"},
+            "fresh": {"damaged", "wrong_item", "missing", "expired", "spoiled"},
             "grocery": {
                 "damaged",
                 "wrong_item",
@@ -205,15 +265,33 @@ class Store:
         normalized_reason = reason.casefold().replace(" ", "_").replace("-", "_")
         canonical_sku = matching_item["sku"].upper()
 
-        self._refunds.append(
-            {
-                "refund_id": refund_id,
-                "order_id": normalized_order_id,
-                "sku": canonical_sku,
-                "reason": normalized_reason,
-                "amount": eligibility["amount"],
-            }
-        )
+        refund_record = {
+            "refund_id": refund_id,
+            "order_id": normalized_order_id,
+            "sku": canonical_sku,
+            "reason": normalized_reason,
+            "amount": eligibility["amount"],
+        }
+        if self._db_path is not None:
+            try:
+                with sqlite3.connect(self._db_path) as db:
+                    db.execute(
+                        "INSERT INTO store_refunds "
+                        "(refund_id, order_id, sku, reason, amount) VALUES (?, ?, ?, ?, ?)",
+                        (
+                            refund_record["refund_id"],
+                            refund_record["order_id"],
+                            refund_record["sku"],
+                            refund_record["reason"],
+                            refund_record["amount"],
+                        ),
+                    )
+            except sqlite3.IntegrityError:
+                return {
+                    "ok": False,
+                    "error": "This item line has already been refunded.",
+                }
+        self._refunds.append(refund_record)
         self._refunded_items.add((normalized_order_id, canonical_sku))
         self._next_refund_id += 1
 
@@ -273,6 +351,14 @@ class Store:
                 "order_id": normalized_order_id,
             }
         )
+        if self._db_path is not None:
+            with sqlite3.connect(self._db_path) as db:
+                db.execute(
+                    "INSERT INTO store_tickets "
+                    "(ticket_id, summary, category, priority, order_id) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (ticket_id, summary, category, priority, normalized_order_id),
+                )
         self._next_ticket_id += 1
 
         return {"ok": True, "ticket_id": ticket_id}
