@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from tests.fakes import FakeChatModel, FakeToolCall
@@ -760,3 +760,25 @@ def test_A12_a_logs_customer_id_and_never_the_session_token(tmp_path: Path) -> N
     assert failure_token not in log_text
     assert "4567" not in log_text
     assert "private order service detail" not in log_text
+
+
+def test_A13_a_gemini_list_content_is_rendered_as_text() -> None:
+    customer_agent = _load_customer_agent()
+    model = FakeChatModel(
+        responses=[
+            AIMessage(
+                content=[
+                    {"type": "text", "text": "Delivery fee is ", "extras": {"signature": "sig-a"}},
+                    {"type": "image_url", "image_url": {"url": "https://example.invalid/image.png"}},
+                    {"type": "text", "text": "Rs 150."},
+                ]
+            )
+        ]
+    )
+    agent = _make_agent(model)
+
+    result = customer_agent.chat_once(
+        agent, "C-101", "chat-list-content", "How much is delivery?"
+    )
+
+    assert result["reply"] == "Delivery fee is Rs 150."

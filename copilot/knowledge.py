@@ -6,6 +6,9 @@ import hashlib
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
+
+import httpx
 
 from copilot import config
 from langchain_core.documents import Document
@@ -154,6 +157,7 @@ class HelpSearch:
         self.embeddings = embeddings
         self.collection = _resolved_namespace(collection)
         self.min_score = config._min_score() if min_score is None else min_score
+        self._documents_api = False
 
     def search(
         self, query: str
@@ -169,19 +173,7 @@ class HelpSearch:
             }
 
         try:
-            response = self.client.query(
-                vector=query_vector,
-                top_k=3,
-                include_metadata=True,
-                namespace=self.collection,
-            )
-            matches = _response_matches(response)
-            results = [
-                result
-                for result in (_match_result(match) for match in matches)
-                if result["score"] >= self.min_score
-            ]
-            results.sort(key=lambda result: result["score"], reverse=True)
+            results = self._search_results(query_vector)
         except Exception as error:
             message = config._safe_error_message(error)
             return {
@@ -193,6 +185,37 @@ class HelpSearch:
         if not results:
             return {"found": False, "results": [], "error": None}
         return {"found": True, "results": results[:3], "error": None}
+
+    def _search_results(
+        self, query_vector: list[float]
+    ) -> list[dict[str, str | float]]:
+        if self._documents_api:
+            matches = _document_matches(self.client, self.collection, query_vector)
+            raw_results = [_document_match_result(match) for match in matches]
+        else:
+            try:
+                response = self.client.query(
+                    vector=query_vector,
+                    top_k=3,
+                    include_metadata=True,
+                    namespace=self.collection,
+                )
+            except Exception as error:
+                if not _is_document_schema_error(error):
+                    raise
+                self._documents_api = True
+                matches = _document_matches(self.client, self.collection, query_vector)
+                raw_results = [_document_match_result(match) for match in matches]
+            else:
+                raw_results = [
+                    _match_result(match) for match in _response_matches(response)
+                ]
+
+        results = [
+            result for result in raw_results if result["score"] >= self.min_score
+        ]
+        results.sort(key=lambda result: result["score"], reverse=True)
+        return results
 
 
 def _response_matches(response: Any) -> list[Any]:
@@ -216,5 +239,57 @@ def _match_result(match: Any) -> dict[str, str | float]:
         "text": str(metadata.get("text", "")),
         "source": str(metadata.get("source", "")),
         "file": str(metadata.get("file", "")),
+        "score": float(score),
+    }
+
+
+def _is_document_schema_error(error: Exception) -> bool:
+    message = str(error).casefold()
+    return "document schema" in message or "documents api" in message
+
+
+def _document_matches(
+    client: Any, namespace: str, query_vector: list[float]
+) -> list[Any]:
+    client_config = getattr(client, "config", None)
+    host = str(getattr(client_config, "host", "") or "").rstrip("/")
+    api_key = str(getattr(client_config, "api_key", "") or "")
+    if not host or not api_key:
+        raise RuntimeError("Pinecone document search configuration is missing.")
+    response = httpx.post(
+        f"{host}/namespaces/{quote(namespace, safe='')}/documents/search",
+        headers={
+            "Api-Key": api_key,
+            "X-Pinecone-API-Version": "2026-07",
+        },
+        json={
+            "include_fields": ["text", "source", "file", "title", "heading"],
+            "score_by": [
+                {
+                    "type": "dense_vector",
+                    "fields": ["embedding"],
+                    "values": query_vector,
+                }
+            ],
+            "top_k": 3,
+        },
+        timeout=30.0,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise ValueError("Pinecone document search returned an invalid response.")
+    matches = payload.get("matches", [])
+    return list(matches or [])
+
+
+def _document_match_result(match: Any) -> dict[str, str | float]:
+    if not isinstance(match, dict):
+        raise ValueError("Pinecone returned a document match without fields.")
+    score = match.get("_score", match.get("score", 0.0))
+    return {
+        "text": str(match.get("text", "")),
+        "source": str(match.get("source", "")),
+        "file": str(match.get("file", "")),
         "score": float(score),
     }

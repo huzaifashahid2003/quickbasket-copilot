@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -435,3 +436,156 @@ def test_K8e_rebuild_failure_returns_error_without_success_counts() -> None:
     assert isinstance(result["error"], str)
     assert result["error"]
     assert index.deleted_namespaces == ["quickbasket_help"]
+
+
+class DocumentSchemaIndex(FakePineconeIndex):
+    """Fake index that rejects vector queries and exposes host/API-key config."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.config = SimpleNamespace(
+            host="https://index.example", api_key="test-api-key"
+        )
+
+    def query(
+        self,
+        *,
+        vector: list[float],
+        top_k: int,
+        include_metadata: bool,
+        namespace: str,
+    ) -> dict[str, Any]:
+        del vector, top_k, include_metadata
+        self.queried_namespaces.append(namespace)
+        raise RuntimeError(
+            "This index has a document schema, so reads must go through the "
+            "documents API. Use POST /namespaces/{namespace}/documents/search."
+        )
+
+
+class FakeDocumentResponse:
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> dict[str, Any]:
+        return {
+            "matches": [
+                {
+                    "_id": "delivery-fee",
+                    "_score": 0.93,
+                    "text": "The delivery fee is Rs 150 per order.",
+                    "file": "03-delivery-times-and-fees.md",
+                    "title": "Delivery times and fees",
+                    "heading": "Delivery fee",
+                    "source": "Delivery times and fees › Delivery fee",
+                },
+                {
+                    "_id": "weak-match",
+                    "_score": 0.55,
+                    "text": "Unrelated weak match.",
+                    "file": "03-delivery-times-and-fees.md",
+                    "title": "Delivery times and fees",
+                    "heading": "Delivery hours",
+                    "source": "Delivery times and fees › Delivery hours",
+                },
+            ]
+        }
+
+
+def test_K8f_document_schema_search_uses_documents_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    knowledge = _knowledge()
+    index = DocumentSchemaIndex()
+    embeddings = RecordingEmbeddings()
+    calls: list[dict[str, Any]] = []
+
+    def fake_post(
+        url: str,
+        *,
+        headers: dict[str, str],
+        json: dict[str, Any],
+        timeout: float,
+    ) -> FakeDocumentResponse:
+        calls.append(
+            {"url": url, "headers": headers, "json": json, "timeout": timeout}
+        )
+        return FakeDocumentResponse()
+
+    monkeypatch.setattr(
+        knowledge,
+        "httpx",
+        SimpleNamespace(post=fake_post),
+        raising=False,
+    )
+    search = knowledge.HelpSearch(
+        index,
+        embeddings,
+        collection="quickbasket_help",
+        min_score=0.6,
+    )
+
+    result = search.search("How much is delivery?")
+    again = search.search("What is the delivery charge?")
+
+    assert result == {
+        "found": True,
+        "results": [
+            {
+                "text": "The delivery fee is Rs 150 per order.",
+                "source": "Delivery times and fees › Delivery fee",
+                "file": "03-delivery-times-and-fees.md",
+                "score": 0.93,
+            }
+        ],
+        "error": None,
+    }
+    assert again["found"] is True
+    assert index.queried_namespaces == ["quickbasket_help"]
+    assert len(calls) == 2
+    assert calls[0]["url"] == (
+        "https://index.example/namespaces/quickbasket_help/documents/search"
+    )
+    assert calls[0]["headers"]["Api-Key"] == "test-api-key"
+    assert calls[0]["headers"]["X-Pinecone-API-Version"] == "2026-07"
+    assert calls[0]["json"]["top_k"] == 3
+    assert calls[0]["json"]["include_fields"] == [
+        "text",
+        "source",
+        "file",
+        "title",
+        "heading",
+    ]
+    assert calls[0]["json"]["score_by"][0]["type"] == "dense_vector"
+    assert calls[0]["json"]["score_by"][0]["fields"] == ["embedding"]
+    assert calls[0]["json"]["score_by"][0]["values"]
+
+
+def test_K8g_document_api_failure_returns_controlled_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    knowledge = _knowledge()
+    index = DocumentSchemaIndex()
+
+    def failing_post(*args: Any, **kwargs: Any) -> Any:
+        del args, kwargs
+        raise RuntimeError("documents API unavailable")
+
+    monkeypatch.setattr(
+        knowledge,
+        "httpx",
+        SimpleNamespace(post=failing_post),
+        raising=False,
+    )
+
+    result = knowledge.HelpSearch(
+        index,
+        RecordingEmbeddings(),
+        collection="quickbasket_help",
+        min_score=0.6,
+    ).search("How much is delivery?")
+
+    assert result["found"] is False
+    assert result["results"] == []
+    assert "Pinecone search failed" in result["error"]
+    assert "documents API unavailable" in result["error"]
