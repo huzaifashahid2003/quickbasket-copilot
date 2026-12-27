@@ -13,6 +13,7 @@ let currentChatId = null;
 let pending = false;
 let viewEpoch = 0;
 let requestSeq = 0;
+let ticketRequestSeq = 0;
 
 function byId(id) {
   return document.getElementById(id);
@@ -148,8 +149,92 @@ function clearConversation() {
 }
 
 function clearTickets() {
+  ticketRequestSeq += 1;
   byId("tickets-list").textContent = "";
   setNotice(byId("tickets-message"), "");
+}
+
+function addTicketLine(card, label, value) {
+  const line = document.createElement("p");
+  line.textContent = label + ": " + String(value);
+  card.appendChild(line);
+}
+
+function renderTickets(tickets) {
+  const list = byId("tickets-list");
+  list.textContent = "";
+  if (!tickets.length) {
+    setNotice(byId("tickets-message"), "No tickets yet.");
+    return;
+  }
+  setNotice(byId("tickets-message"), "");
+  tickets.forEach(function (ticket) {
+    if (!ticket || typeof ticket !== "object") {
+      return;
+    }
+    const card = document.createElement("li");
+    card.className = "ticket-card";
+    addTicketLine(card, "Ticket", ticket.ticket_id);
+    addTicketLine(card, "Status", ticket.status);
+    addTicketLine(card, "Summary", ticket.summary);
+    if (ticket.order_id) {
+      addTicketLine(card, "Order ID", ticket.order_id);
+    }
+    if (ticket.staff_reply) {
+      addTicketLine(card, "Staff reply", ticket.staff_reply);
+    }
+    list.appendChild(card);
+  });
+}
+
+async function loadTickets() {
+  if (!sessionToken) {
+    return;
+  }
+  const epoch = viewEpoch;
+  const seq = ++ticketRequestSeq;
+  byId("tickets-list").textContent = "";
+  setNotice(byId("tickets-message"), "Loading tickets…");
+  try {
+    const response = await apiFetch(API.tickets, {
+      method: "GET",
+      cache: "no-store",
+    });
+    if (response.status === 401) {
+      return;
+    }
+    const data = await readJson(response);
+    if (!response.ok) {
+      if (seq === ticketRequestSeq && epoch === viewEpoch) {
+        setNotice(
+          byId("tickets-message"),
+          "Could not load your tickets. Please try again."
+        );
+      }
+      return;
+    }
+    if (seq !== ticketRequestSeq || epoch !== viewEpoch || !sessionToken) {
+      return;
+    }
+    const tickets = Array.isArray(data.tickets) ? data.tickets : [];
+    renderTickets(tickets);
+  } catch (_error) {
+    if (seq === ticketRequestSeq && epoch === viewEpoch && sessionToken) {
+      setNotice(
+        byId("tickets-message"),
+        "Could not reach QuickBasket. Please try again."
+      );
+    }
+  }
+}
+
+function showTickets() {
+  if (!sessionToken) {
+    return;
+  }
+  chatView().hidden = true;
+  ticketsView().hidden = false;
+  loadTickets();
 }
 
 function clearSession(message) {
@@ -400,10 +485,8 @@ document.addEventListener("DOMContentLoaded", function () {
   byId("chat-form").addEventListener("submit", submitChat);
   byId("talk-button").addEventListener("click", talkToPerson);
   byId("new-chat-button").addEventListener("click", newChat);
-  byId("my-tickets-button").addEventListener("click", function () {
-    chatView().hidden = true;
-    ticketsView().hidden = false;
-  });
+  byId("my-tickets-button").addEventListener("click", showTickets);
+  byId("refresh-tickets-button").addEventListener("click", loadTickets);
   byId("back-to-chat-button").addEventListener("click", function () {
     ticketsView().hidden = true;
     chatView().hidden = false;

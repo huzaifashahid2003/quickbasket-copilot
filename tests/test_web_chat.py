@@ -993,7 +993,7 @@ def _W8_b_requests_use_bearer_and_documented_fields_only(tmp_path: Path) -> None
             assert "customerid" not in lowered_context, (
                 f"{endpoint} request must not send a customer ID from the client"
             )
-        assert "customer_id" in frontend.parser.html or any(
+        assert "customer_id" in frontend.html or any(
             "customer" in str(attrs).casefold()
             for attrs in frontend.parser.inputs
         )
