@@ -250,7 +250,7 @@ function clearSession(message) {
   byId("message-input").value = "";
   byId("last4").value = "";
   setNotice(byId("chat-error"), "");
-  setNotice(byId("typing-note"), "");
+  byId("typing-note").textContent = "typing…";
   setSendingState(false);
 
   byId("identity-name").textContent = "";
