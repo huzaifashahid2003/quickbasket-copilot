@@ -75,6 +75,36 @@ function safeResponseMessage(data, fallback) {
   return fallback;
 }
 
+function appendMessage(role, text) {
+  const conversation = byId("conversation");
+  const placeholder = byId("conversation-empty");
+  if (placeholder) {
+    placeholder.remove();
+  }
+  const article = document.createElement("article");
+  article.className =
+    "message " + (role === "user" ? "message-user" : "message-assistant");
+  const label = document.createElement("span");
+  label.className = "message-role";
+  label.textContent = role === "user" ? "You" : "QuickBasket Assistant";
+  const body = document.createElement("div");
+  body.className = "message-text";
+  body.textContent = String(text || "");
+  article.appendChild(label);
+  article.appendChild(body);
+  conversation.appendChild(article);
+  conversation.scrollTop = conversation.scrollHeight;
+  return article;
+}
+
+function appendAssistantAnswer(data) {
+  const reply =
+    data && typeof data.reply === "string"
+      ? data.reply
+      : "I'm sorry, I could not complete that request.";
+  appendMessage("assistant", reply);
+}
+
 function clearConversation() {
   const conversation = byId("conversation");
   conversation.textContent = "";
@@ -239,9 +269,105 @@ async function apiFetch(path, options) {
   return response;
 }
 
+const HANDOVER_MESSAGE = "I want to talk to a person";
+
+async function sendChat(message) {
+  const text = String(message || "").trim();
+  if (pending || !sessionToken || !currentChatId || !text) {
+    return;
+  }
+  const entry = currentChatId;
+  const epoch = viewEpoch;
+  const seq = ++requestSeq;
+  setNotice(byId("chat-error"), "");
+  appendMessage("user", text);
+  setSendingState(true);
+
+  try {
+    const response = await apiFetch(API.chat, {
+      method: "POST",
+      body: JSON.stringify({ chat_id: entry, message: text }),
+    });
+    if (response.status === 401) {
+      return;
+    }
+    const data = await readJson(response);
+    if (!response.ok) {
+      if (seq === requestSeq && epoch === viewEpoch) {
+        const messageText =
+          response.status === 429
+            ? safeResponseMessage(
+                data,
+                "Please wait before sending another message."
+              )
+            : "Could not send your message. Please try again.";
+        setNotice(byId("chat-error"), messageText);
+      }
+      return;
+    }
+    if (seq !== requestSeq || epoch !== viewEpoch || !sessionToken) {
+      return;
+    }
+    appendAssistantAnswer(data);
+  } catch (_error) {
+    if (seq === requestSeq && epoch === viewEpoch && sessionToken) {
+      setNotice(
+        byId("chat-error"),
+        "Could not reach QuickBasket. Please try again."
+      );
+    }
+  } finally {
+    if (seq === requestSeq) {
+      setSendingState(false);
+    }
+  }
+}
+
+function submitChat(event) {
+  event.preventDefault();
+  if (pending) {
+    return;
+  }
+  const input = byId("message-input");
+  const message = input.value.trim();
+  if (!message) {
+    input.focus();
+    return;
+  }
+  input.value = "";
+  sendChat(message);
+}
+
+function talkToPerson() {
+  if (pending) {
+    return;
+  }
+  sendChat(HANDOVER_MESSAGE);
+}
+
+function newChat() {
+  if (!sessionToken) {
+    return;
+  }
+  viewEpoch += 1;
+  currentChatId = createChatId();
+  clearConversation();
+  byId("message-input").value = "";
+  setNotice(byId("chat-error"), "");
+  ticketsView().hidden = true;
+  chatView().hidden = false;
+  if (!pending) {
+    setSendingState(false);
+  }
+  byId("message-input").focus();
+}
+
 document.addEventListener("DOMContentLoaded", function () {
   byId("login-form").addEventListener("submit", login);
   byId("logout-button").addEventListener("click", logout);
+  byId("chat-form").addEventListener("submit", submitChat);
+  byId("talk-button").addEventListener("click", talkToPerson);
+  byId("new-chat-button").addEventListener("click", newChat);
   byId("my-tickets-button").addEventListener("click", function () {
     chatView().hidden = true;
     ticketsView().hidden = false;
