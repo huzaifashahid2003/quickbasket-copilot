@@ -102,7 +102,39 @@ function appendAssistantAnswer(data) {
     data && typeof data.reply === "string"
       ? data.reply
       : "I'm sorry, I could not complete that request.";
-  appendMessage("assistant", reply);
+  const article = appendMessage("assistant", reply);
+
+  const sources = data && Array.isArray(data.sources) ? data.sources : [];
+  if (sources.length > 0) {
+    const section = document.createElement("div");
+    section.className = "sources";
+    const title = document.createElement("p");
+    title.className = "sources-title";
+    title.textContent = "Sources";
+    const list = document.createElement("ul");
+    sources.forEach(function (source) {
+      const item = document.createElement("li");
+      item.textContent = String(source);
+      list.appendChild(item);
+    });
+    section.appendChild(title);
+    section.appendChild(list);
+    article.appendChild(section);
+  }
+
+  const ticket = data && data.ticket;
+  if (ticket && typeof ticket === "object" && ticket.ticket_id) {
+    const notice = document.createElement("div");
+    notice.className = "ticket-notice";
+    const number = document.createElement("span");
+    number.textContent = "Ticket " + String(ticket.ticket_id) + " — ";
+    const ticketStatus = document.createElement("span");
+    ticketStatus.textContent =
+      "status: " + String(ticket.status === undefined ? "" : ticket.status);
+    notice.appendChild(number);
+    notice.appendChild(ticketStatus);
+    article.appendChild(notice);
+  }
 }
 
 function clearConversation() {
