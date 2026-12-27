@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuickBasket Support</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/web/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <section id="login-view" class="card login-view" aria-labelledby="login-title">
+      <h1 id="login-title">QuickBasket Support</h1>
+      <p class="lede">Sign in to chat about your QuickBasket orders and Help Center questions.</p>
+      <form id="login-form" class="stack" novalidate>
+        <label for="customer-id">Customer ID</label>
+        <input id="customer-id" name="customer_id" type="text" autocomplete="username" required>
+
+        <label for="last4">Last four phone digits</label>
+        <input id="last4" name="last4" type="text" inputmode="numeric" maxlength="4" autocomplete="off" required>
+
+        <button id="login-button" type="submit" class="primary">Log In</button>
+        <p id="login-error" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section id="app-view" class="app-view" hidden>
+      <header class="app-header">
+        <div class="identity">
+          <strong id="identity-name"></strong>
+          <span id="identity-id" class="muted"></span>
+        </div>
+        <nav class="header-actions" aria-label="Account and tickets">
+          <button id="my-tickets-button" type="button">My Tickets</button>
+          <button id="logout-button" type="button">Log Out</button>
+        </nav>
+      </header>
+
+      <section id="chat-view" class="chat-view" aria-label="Chat">
+        <div id="conversation" class="conversation" role="log" aria-live="polite" aria-label="Conversation">
+          <p id="conversation-empty" class="muted empty-note">Ask about a QuickBasket order or Help Center question.</p>
+        </div>
+
+        <div class="composer">
+          <p id="typing-note" class="typing-note" role="status" hidden>typing…</p>
+          <form id="chat-form" class="message-form">
+            <label class="sr-only" for="message-input">Message</label>
+            <textarea id="message-input" name="message" rows="2" placeholder="Type your message"></textarea>
+            <button id="send-button" type="submit" class="primary">Send</button>
+          </form>
+          <div class="chat-actions">
+            <button id="talk-button" type="button">Talk to a Person</button>
+            <button id="new-chat-button" type="button">New Chat</button>
+          </div>
+          <p id="chat-error" class="error" role="alert" hidden></p>
+        </div>
+      </section>
+
+      <section id="tickets-view" class="tickets-view" aria-labelledby="tickets-title" hidden>
+        <div class="tickets-header">
+          <h2 id="tickets-title">My Tickets</h2>
+          <div class="tickets-actions">
+            <button id="refresh-tickets-button" type="button">Refresh</button>
+            <button id="back-to-chat-button" type="button">Back to Chat</button>
+          </div>
+        </div>
+        <p id="tickets-message" class="muted empty-note" role="status"></p>
+        <ul id="tickets-list" class="tickets-list"></ul>
+      </section>
+    </section>
+  </main>
+  <script src="/web/app.js" defer></script>
+</body>
+</html>
