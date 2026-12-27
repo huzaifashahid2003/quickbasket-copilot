@@ -144,6 +144,7 @@ class _CustomerToolLoggingMiddleware(AgentMiddleware):
 
 
 def _build_tools(
+    model: Any,
     store: Store,
     desk: Any,
     search: Any,
@@ -272,11 +273,34 @@ def _build_tools(
     ) -> str:
         """Create a support ticket for the authenticated customer."""
         customer_id = runtime.context.customer_id
+        selected_summary = summary
+        selected_category = "other"
+        selected_priority: str | None = None
+        selected_order_id = order_id
+        try:
+            from copilot.tickets import REASONS
+            from copilot.triage import triage_message
+
+            triage = triage_message(summary, model)
+            selected_summary = triage.summary or summary
+            selected_category = triage.category
+            selected_order_id = triage.order_id or order_id
+            priority_order = {"low": 0, "normal": 1, "high": 2, "urgent": 3}
+            default_priority = REASONS.get(reason, "normal")
+            selected_priority = max(
+                (default_priority, triage.priority), key=priority_order.__getitem__
+            )
+        except Exception:
+            # Triage must not prevent a safe ticket from being created.
+            pass
         ticket = desk.create(
             customer_id,
             reason,
-            mask_pii(summary),
-            order_id=order_id,
+            mask_pii(selected_summary),
+            category=selected_category,
+            priority=selected_priority,
+            order_id=selected_order_id,
+            chat_summary=mask_pii(summary),
         )
         if ticket.get("ok"):
             log_event(
@@ -285,7 +309,7 @@ def _build_tools(
                 customer_id=customer_id,
                 ticket_id=ticket["ticket_id"],
                 reason=reason,
-                priority=ticket.get("priority", "normal"),
+                priority=ticket.get("priority", selected_priority or "normal"),
             )
         return _json_text(ticket)
 
@@ -336,7 +360,7 @@ def build_customer_agent(
     log_path: str | Path = "logs/copilot.jsonl",
 ) -> Any:
     """Build the customer agent with its fixed tools and isolated memory."""
-    tools = _build_tools(store, desk, search, customers, log_path)
+    tools = _build_tools(model, store, desk, search, customers, log_path)
     agent = create_agent(
         model=model,
         tools=tools,

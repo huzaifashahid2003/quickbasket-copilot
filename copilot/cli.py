@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from collections import deque
 from pathlib import Path
 from typing import Any, Callable
@@ -213,6 +214,73 @@ def _final_reply(state: dict[str, Any]) -> str:
     return ""
 
 
+def _staff_command(arguments: argparse.Namespace) -> None:
+    from copilot.tickets import (
+        TicketDesk,
+        approve_refund_ticket,
+        reject_refund_ticket,
+    )
+
+    database = os.getenv("DB_PATH", "db/quickbasket.db")
+    desk = TicketDesk(database)
+    if arguments.staff_command == "tickets":
+        for ticket in desk.open_tickets():
+            print(
+                f"{ticket['ticket_id']} [{ticket['priority']}] {ticket['status']} "
+                f"{ticket['summary']}"
+            )
+        return
+
+    ticket_id = arguments.ticket_id
+    if arguments.staff_command == "ticket":
+        ticket = desk.get(ticket_id)
+        if ticket is None:
+            print("Ticket not found.")
+            raise SystemExit(1)
+        print(json.dumps(ticket, ensure_ascii=False, indent=2))
+        return
+
+    if arguments.staff_command == "reply":
+        result = desk.reply(ticket_id, arguments.text)
+    elif arguments.staff_command == "status":
+        result = desk.set_status(ticket_id, arguments.status)
+    elif arguments.staff_command == "approve":
+        store = Store(db_path=database)
+        result = approve_refund_ticket(desk, store, ticket_id)
+    else:
+        result = reject_refund_ticket(desk, ticket_id, arguments.reason)
+
+    if not result.get("ok"):
+        print(result.get("error", "Ticket action failed."))
+        if arguments.staff_command == "approve":
+            return
+        raise SystemExit(1)
+    if arguments.staff_command == "approve":
+        log_event(
+            DEFAULT_LOG_PATH,
+            "refund_paid",
+            ticket_id=ticket_id,
+            refund_id=result["refund_id"],
+            amount=result["amount"],
+        )
+        log_event(
+            DEFAULT_LOG_PATH,
+            "ticket_updated",
+            ticket_id=ticket_id,
+            status="resolved",
+        )
+        print(f"Refund approved: {result['refund_id']} Rs {result['amount']}")
+    else:
+        updated = desk.get(ticket_id)
+        log_event(
+            DEFAULT_LOG_PATH,
+            "ticket_updated",
+            ticket_id=ticket_id,
+            status=str(updated.get("status", "")) if updated else "",
+        )
+        print("Ticket updated.")
+
+
 def chat(
     model: Any = None,
     store: Store | None = None,
@@ -284,6 +352,24 @@ def main(argv: list[str] | None = None) -> None:
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("chat")
     subparsers.add_parser("rebuild-index")
+    staff_parser = subparsers.add_parser("staff")
+    staff_subparsers = staff_parser.add_subparsers(
+        dest="staff_command", required=True
+    )
+    staff_subparsers.add_parser("tickets")
+    ticket_parser = staff_subparsers.add_parser("ticket")
+    ticket_parser.add_argument("ticket_id")
+    reply_parser = staff_subparsers.add_parser("reply")
+    reply_parser.add_argument("ticket_id")
+    reply_parser.add_argument("text")
+    status_parser = staff_subparsers.add_parser("status")
+    status_parser.add_argument("ticket_id")
+    status_parser.add_argument("status")
+    approve_parser = staff_subparsers.add_parser("approve")
+    approve_parser.add_argument("ticket_id")
+    reject_parser = staff_subparsers.add_parser("reject")
+    reject_parser.add_argument("ticket_id")
+    reject_parser.add_argument("reason")
     logs_parser = subparsers.add_parser("logs")
     logs_parser.add_argument("--last", type=int, nargs="?", const=20)
     arguments = parser.parse_args(argv)
@@ -297,6 +383,8 @@ def main(argv: list[str] | None = None) -> None:
             print_log_summary()
         else:
             print_last_logs(count=arguments.last)
+    elif arguments.command == "staff":
+        _staff_command(arguments)
 
 
 if __name__ == "__main__":

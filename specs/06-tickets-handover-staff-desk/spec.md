@@ -1,7 +1,7 @@
-# Spec: Tickets, Handover and Staff Desk
+﻿# Spec: Tickets, Handover and Staff Desk
 
 - Feature: 06 Tickets, Handover and Staff Desk
-- Status: Draft
+- Status: Done
 <!-- Draft = being written. Checked = you checked it against the brief. Done = merged. -->
 
 > A spec says WHAT and WHY. Do not write code, file names or libraries here.
@@ -86,3 +86,4 @@ Customers need safe, consistent handover when the assistant cannot resolve an is
 
 ## 8. Change log
 - v1 (2026-12-23): Feature 06 specification drafted against the approved Phase 2 rules and T7 clarification.
+

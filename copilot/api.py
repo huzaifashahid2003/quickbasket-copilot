@@ -23,7 +23,9 @@ from copilot.customer_agent import (
 )
 from copilot.knowledge import HelpSearch
 from copilot.logs import log_event
+from copilot.safety import mask_pii
 from copilot.store import Store
+from copilot.tickets import REASONS, detect_handover
 
 
 class LoginRequest(BaseModel):
@@ -34,6 +36,80 @@ class LoginRequest(BaseModel):
 class ChatRequest(BaseModel):
     chat_id: str
     message: str
+
+
+_PRIORITY_ORDER = {"low": 0, "normal": 1, "high": 2, "urgent": 3}
+
+
+def _create_handover_ticket(
+    desk: Any,
+    model: Any,
+    log_path: str | Path,
+    customer_id: str,
+    thread_id: str,
+    message: str,
+    reason: str,
+) -> dict[str, str] | None:
+    category = "other"
+    priority = REASONS.get(reason, "normal")
+    order_id: str | None = None
+    summary = f"Customer handover: {reason}"
+    try:
+        from copilot.triage import triage_message
+
+        triage = triage_message(message, model)
+        category = triage.category
+        if _PRIORITY_ORDER.get(triage.priority, 0) > _PRIORITY_ORDER.get(priority, 0):
+            priority = triage.priority
+        order_id = triage.order_id
+        if triage.summary:
+            summary = triage.summary[:200]
+    except Exception:
+        pass
+
+    created = desk.create(
+        customer_id,
+        reason,
+        summary,
+        category=category,
+        priority=priority,
+        order_id=order_id,
+        chat_summary=mask_pii(message),
+    )
+    if not created.get("ok"):
+        return None
+    ticket = {
+        "ticket_id": str(created["ticket_id"]),
+        "status": str(created.get("status", "open")),
+    }
+    log_event(
+        log_path,
+        "escalated",
+        customer_id=customer_id,
+        thread_id=thread_id,
+        reason=reason,
+        ticket_id=ticket["ticket_id"],
+    )
+    if created.get("existing"):
+        log_event(
+            log_path,
+            "ticket_updated",
+            customer_id=customer_id,
+            thread_id=thread_id,
+            ticket_id=ticket["ticket_id"],
+            status=ticket["status"],
+        )
+    else:
+        log_event(
+            log_path,
+            "ticket_created",
+            customer_id=customer_id,
+            thread_id=thread_id,
+            ticket_id=ticket["ticket_id"],
+            reason=reason,
+            priority=priority,
+        )
+    return ticket
 
 
 def create_app(
@@ -51,7 +127,7 @@ def create_app(
     if model is None:
         model = config.get_model()
     if store is None:
-        store = Store()
+        store = Store(db_path=os.getenv("DB_PATH", "db/quickbasket.db"))
     if customers is None:
         customers = load_customers()
     if desk is None:
@@ -182,54 +258,79 @@ def create_app(
             raise HTTPException(status_code=429, detail="Please wait before sending another message.")
         timestamps.append(now)
 
+        thread_id = f"{customer_id}:{payload.chat_id}"
         log_event(
             log_path,
             "message_in",
             customer_id=customer_id,
-            thread_id=f"{customer_id}:{payload.chat_id}",
+            thread_id=thread_id,
             text=payload.message,
             chars=len(payload.message),
         )
         ticket: dict[str, str] | None = None
+        handover_reason = detect_handover(payload.message)
+        if handover_reason is not None:
+            try:
+                ticket = _create_handover_ticket(
+                    desk,
+                    model,
+                    log_path,
+                    customer_id,
+                    thread_id,
+                    payload.message,
+                    handover_reason,
+                )
+            except Exception as handover_error:
+                log_event(
+                    log_path,
+                    "error",
+                    level="ERROR",
+                    customer_id=customer_id,
+                    thread_id=thread_id,
+                    where="handover",
+                    error=type(handover_error).__name__,
+                )
         reply = ""
         sources: list[str] = []
         try:
             result = chat_once(agent, customer_id, payload.chat_id, payload.message)
             reply = result["reply"]
             sources = result["sources"]
-            ticket = result["ticket"]
+            if ticket is None:
+                ticket = result["ticket"]
         except Exception as error:
             log_event(
                 log_path,
                 "error",
                 level="ERROR",
                 customer_id=customer_id,
-                thread_id=f"{customer_id}:{payload.chat_id}",
+                thread_id=thread_id,
                 where="chat",
                 error=type(error).__name__,
             )
             reply = "I'm sorry, I couldn't complete that request because a service is unavailable. I can offer a support ticket."
-            try:
-                created = desk.create(
-                    customer_id,
-                    "tool_error",
-                    "A service failure prevented completion of the customer request.",
-                )
-                if created.get("ok"):
-                    ticket = {
-                        "ticket_id": str(created["ticket_id"]),
-                        "status": str(created.get("status", "open")),
-                    }
-            except Exception as ticket_error:
-                log_event(
-                    log_path,
-                    "error",
-                    level="ERROR",
-                    customer_id=customer_id,
-                    thread_id=f"{customer_id}:{payload.chat_id}",
-                    where="ticket_handover",
-                    error=type(ticket_error).__name__,
-                )
+            if ticket is None:
+                try:
+                    created = desk.create(
+                        customer_id,
+                        "tool_error",
+                        "A service failure prevented completion of the customer request.",
+                    )
+                    if created.get("ok"):
+                        ticket = {
+                            "ticket_id": str(created["ticket_id"]),
+                            "status": str(created.get("status", "open")),
+                        }
+                except Exception as ticket_error:
+                    log_event(
+                        log_path,
+                        "error",
+                        level="ERROR",
+                        customer_id=customer_id,
+                        thread_id=thread_id,
+                        where="ticket_handover",
+                        error=type(ticket_error).__name__,
+                    )
 
         if ticket is not None and ticket["ticket_id"] not in reply:
             reply = f"{reply.rstrip()} Ticket {ticket['ticket_id']} is {ticket['status']}. Our team replies within 24 hours."
@@ -237,7 +338,7 @@ def create_app(
             log_path,
             "message_out",
             customer_id=customer_id,
-            thread_id=f"{customer_id}:{payload.chat_id}",
+            thread_id=thread_id,
             text=reply,
         )
         return {
