@@ -782,3 +782,33 @@ def test_A13_a_gemini_list_content_is_rendered_as_text() -> None:
     )
 
     assert result["reply"] == "Delivery fee is Rs 150."
+
+
+def test_A13_b_create_ticket_normalizes_model_reason(tmp_path: Path) -> None:
+    from copilot.tickets import TicketDesk
+
+    customer_agent = _load_customer_agent()
+    desk = TicketDesk(str(tmp_path / "tickets.db"))
+    model = FakeChatModel(
+        responses=[
+            FakeToolCall(
+                "create_ticket",
+                {
+                    "summary": "Customer reports a late order and asks for help.",
+                    "reason": "order_status",
+                },
+            ),
+            "I created a support ticket.",
+        ]
+    )
+    agent = _make_agent(model, desk=desk)
+
+    result = customer_agent.chat_once(
+        agent, "C-101", "chat-create-ticket", "My order is late. Please help."
+    )
+
+    assert result["ticket"] == {"ticket_id": "T-0001", "status": "open"}
+    stored = desk.get("T-0001")
+    assert stored is not None
+    assert stored["reason"] == "not_found"
+    assert stored["customer_id"] == "C-101"
